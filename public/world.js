@@ -1,3 +1,4 @@
+import { populateGear, slotStat } from './rpg.js'
 // Tile coordinates address the centre of each walkable cell. The server and
 // renderer construct identical scenery, entrances and collision maps.
 export function hash(x, y, s = 0) {
@@ -147,6 +148,7 @@ for (const gate of gates)
     gate.tier * 2 + (gate.z % 4 === 2 ? 6 : 1),
     ['gem', 'blade', 'shield', 'cloak'][(gate.z - 1) % 4],
   ])
+populateGear(gear, gates)
 export const shop = [
   [8, 12],
   [9, 24],
@@ -229,12 +231,14 @@ export function stats(p) {
     def = p.skills[1],
     hp = baseHealth + (p.level - 1) * 24 + healthTalent * p.skills[1],
     mp = 60 + 5 * (p.level - 1) + 15 * p.skills[2]
+  const powers = []
   for (const id of p.equip) {
-    const [, slot, val] = gear[id]
-    if (slot === 'Broń' || slot === 'Amulet') atk += val
+    const [, slot, val, , , power] = gear[id]
+    if (power && !powers.includes(power)) powers.push(power)
+    if (slotStat[slot] === 'atk') atk += val
     else def += val
   }
-  return { atk, def, hp, mp }
+  return { atk, def, hp, mp, powers }
 }
 
 const objects = new Map(),

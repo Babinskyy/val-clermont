@@ -2,7 +2,8 @@ import {
   gates, stats, gear, xpNeed, nearby, dist, safe, area, quests, questProgress,
   shop, tier, walk, healthTalent, cooldowns,
 } from './world.js'
-import { icon, person } from './art.js'
+import { bosses, specs, powers, powerText, rarities, specLevel, retrain, trophyId, slotStat } from './rpg.js'
+import { icon, person, guardian } from './art.js'
 import { render, drawMap, resolvePoint, effect, npcLook, explore } from './render.js'
 
 const $ = (s) => document.querySelector(s)
@@ -22,6 +23,7 @@ const controls = [
   ['2', '2', 'heal', 'Leczenie drużyny • 20 many'],
   ['3', '3', 'red', 'Mikstura zdrowia'],
   ['4', '4', 'blue', 'Mikstura many'],
+  ...[5, 6, 7].map((n) => [String(n), String(n), 'star', 'Specjalizacja']),
   ['c', 'C', 'hero', 'Postać'],
   ['i', 'I', 'bag', 'Ekwipunek'],
   ['j', 'J', 'book', 'Dziennik'],
@@ -33,7 +35,7 @@ for (const [i, [key, label, pic, title]] of controls.entries()) {
   b.dataset.key = key
   b.setAttribute('aria-label', title)
   b.innerHTML = img(pic) + '<em hidden></em><kbd>' + label + '</kbd><b></b>'
-  $(i < 5 ? '#bar' : '#menus').append(b)
+  $(i < 8 ? '#bar' : '#menus').append(b)
 }
 const slots = [...document.querySelectorAll('#bar .slot')]
 let ws,
@@ -44,6 +46,8 @@ let ws,
   rows = [],
   draft,
   dialog,
+  choice,
+  filter = 0,
   deadline = 0,
   noticeTimer,
   lastHUD = '',
@@ -108,6 +112,7 @@ function connect(retry = 1400) {
         note('C • Zmień imię i wygląd   ·   H • Pomoc')
       }
       const changed = !p || p.z !== ev.me.z || p.x !== ev.me.x || p.y !== ev.me.y
+      const refreshGear = menu === 'i' && (p.items.length !== ev.me.items.length || p.equip.join() !== ev.me.equip.join())
       const refreshQuest = (menu === 'j' || menu === 'npc') &&
         (p.kills !== ev.me.kills || p.quest !== ev.me.quest || p.metFisher !== ev.me.metFisher)
       if (p && ev.me.hp < p.hp && menu && menu !== 'c') close()
@@ -117,7 +122,7 @@ function connect(retry = 1400) {
       if (changed) explore(p, token)
       if (changed && menu === 'npc') close()
       update()
-      if (menu && (refreshQuest || (deadline && performance.now() > deadline))) {
+      if (menu && (refreshGear || refreshQuest || (deadline && performance.now() > deadline))) {
         deadline = 0
         show()
       }
@@ -159,6 +164,7 @@ function update() {
   const signature = [
     a,
     p.name,
+    p.spec,
     p.level,
     p.hp,
     p.mp,
@@ -191,7 +197,22 @@ function update() {
     $('#safety').innerHTML = safe(p.z, p.x, p.y)
       ? img('shield') + 'Bezpieczna strefa'
       : img('sword') + 'Zagrożenie ' + tier(p.z, p.x, p.y)
-    $('#talent').hidden = !p.points
+    const spec = specs[p.spec]
+    $('#specialty').hidden = !spec
+    if (spec) $('#specialty').textContent = spec.name
+    const unlock = p.level >= specLevel && !spec
+    $('#talent').hidden = !p.points && !unlock
+    $('#talent').innerHTML = (unlock ? '✦ Wybierz specjalizację' : '✦ Nowy talent') + ' <kbd>T</kbd>'
+    slots[0].querySelector('img').src = src(p.spec === 2 ? 'bow' : 'sword')
+    slots[0].setAttribute('aria-label', p.spec === 2 ? 'Łuk • 6 pól' : 'Atak mieczem')
+    for (let i = 5; i <= 7; i++) {
+      const skill = spec?.skills[i - 5]
+      slots[i].hidden = !skill
+      if (!skill) continue
+      slots[i].querySelector('img').src = src(skill.icon)
+      slots[i].setAttribute('aria-label', skill.name + ' • ' + skill.cost + ' many • ' + skill.seconds + ' s')
+      slots[i].classList.toggle('empty', p.mp < skill.cost)
+    }
     slots[3].querySelector('b').textContent = p.red
     slots[4].querySelector('b').textContent = p.blue
     const action =
@@ -206,6 +227,18 @@ function update() {
       }[o.type]
     $('#hint').innerHTML = action ? '<kbd>E</kbd> ' + action : ''
   }
+  const boss = state.mobs.find((m) => m.boss && dist(m, p) <= 9)
+  $('#boss').hidden = !boss
+  if (boss) {
+    const info = bosses[p.z - 1]
+    $('#boss strong').textContent = boss.name + ([13, 15].includes(p.z) ? ' • Faza ' + boss.phase : '')
+    $('#boss i').style.width = 100 * boss.hp / boss.max + '%'
+    $('#boss span').textContent = boss.warning ? 'Unik! ' + info.attack
+      : boss.zone?.stage === 3 ? 'Omiń zanikające pola'
+      : boss.zone ? 'Omiń pola oznaczone kręgiem' : boss.hp + ' / ' + boss.max
+    $('#boss').classList.toggle('warning', !!boss.warning)
+  }
+  $('#effects').textContent = state.statuses.join(' • ')
   const portrait = [p.hair, p.color, p.skin].join()
   if (lastPortrait !== portrait) {
     const ctx = $('#portrait canvas').getContext('2d')
@@ -238,7 +271,9 @@ function open(type) {
   release()
   close()
   menu = type
+  modal.scrollTop = 0
   index = 0
+  if (type === 'i') filter = 0
   if (type === 'c') {
     draft = { name: p.name, color: p.color, hair: p.hair, skin: p.skin }
     index = -1
@@ -255,6 +290,17 @@ function questSummary(q, progress) {
     ? 'Wróć do Miry po ' + q.gold + ' złota i dwie mikstury zdrowia.'
     : q.hint
   return `<b>${q.title}</b><ul class="goals">${rows.join('')}</ul><p>${hint}</p>`
+}
+function skillList(spec) {
+  return spec.skills.map((skill, i) => '<article><b><kbd>' + (i + 5) + '</kbd> ' + skill.name +
+    '</b> · ' + skill.cost + ' many · ' + skill.seconds + ' s<br>' + skill.hint + '</article>').join('')
+}
+const filters = ['Wszystko', 'Założone', 'Lepsze statystyki', ...Object.keys(slotStat)]
+function filterGear(n) {
+  filter = (n + filters.length) % filters.length
+  index = 0
+  modal.scrollTop = 0
+  show()
 }
 function show() {
   const s = stats(p),
@@ -314,22 +360,45 @@ function show() {
       ' × ' +
       p.blue +
       ' mana [4]</p>'
-    for (const id of p.items) {
-      const [name, slot, val, pic] = gear[id]
+    if (s.powers.length) body += '<p>' + s.powers.map((key) => powers[key]).join('<br>') + '</p>'
+    const worn = Object.fromEntries(p.equip.map((id) => [gear[id][1], id]))
+    const change = ([, slot, val]) => val - (gear[worn[slot]]?.[2] ?? 0)
+    const sorted = p.items.filter((id) => {
+      if (filter === 0) return true
+      if (filter === 1) return p.equip.includes(id)
+      if (filter === 2) return change(gear[id]) > 0
+      return filters[filter] === gear[id][1]
+    }).sort((a, b) => gear[a][1].localeCompare(gear[b][1], 'pl') || gear[b][2] - gear[a][2])
+    body += '<nav class="filters" aria-label="Filtry ekwipunku">' +
+      filters.map((name, i) => '<button data-filter="' + i + '" aria-pressed="' + (i === filter) + '">' +
+        name + '</button>').join('') + '</nav>'
+    if (!sorted.length) body += '<p>Brak przedmiotów w tej kategorii.</p>'
+    for (const id of sorted) {
+      const item = gear[id]
+      const [name, slot, , pic, rarity, power] = item
+      const current = worn[slot]
+      const delta = change(item)
+      const lost = gear[current]?.[5]
+      const removesPower = lost && lost !== power && !p.equip.some((other) => other !== current && gear[other][5] === lost)
+      const label = '<span class="item r' + rarity + '">' + name + '<small>' + rarities[rarity] + ' łup • ' +
+        powerText(item) + (power ? '<br>' + powers[power] : '') +
+        (removesPower ? '<br><span class="loss">Utracisz • ' + powers[lost] + '</span>' : '') + '</small></span>'
       row(
-        name + ' +' + val,
-        () => {
-          send('equip', id)
-          deadline = performance.now() + 60
-        },
+        label,
+        () => send('equip', id),
         pic,
-        p.equip.includes(id) ? '✓ ' + slot : slot,
+        current === id ? '✓ ' + slot : slot + ' <span class="' + (delta < 0 ? 'loss' : 'gain') + '">' +
+          (delta > 0 ? '+' : '') + delta + '</span>',
       )
     }
-    footer = 'Enter Załóż  ·  Broń i amulety zwiększają atak, reszta obronę.  ·  Esc Wróć'
+    footer = '← → Filtr  ·  ↑ ↓ Wybierz  ·  Enter Załóż  ·  Te same moce nie sumują się. Duplikaty dają złoto.'
   } else if (menu === 't') {
     title = 'Talenty • ' + p.points + ' pkt'
     body = '<p>Poziom ' + p.level + ' • ' + p.xp + ' / ' + xpNeed(p.level) + ' PD</p>'
+    const spec = specs[p.spec]
+    row(spec?.name ?? 'Wybierz specjalizację', () => open('spec'), spec?.icon ?? 'hero',
+      p.level < specLevel ? 'Od poz. ' + specLevel : 'Zobacz')
+    if (spec) body += '<p>' + spec.intro + '</p>' + skillList(spec)
     ;['Siła • +4 ataku', 'Hart • +' + healthTalent + ' PŻ, +1 obrony', 'Magia • +15 many, lepsze czary'].forEach((label, i) =>
       row(
         label,
@@ -342,6 +411,44 @@ function show() {
         '+' + p.skills[i],
       ),
     )
+  } else if (menu === 'spec') {
+    title = 'Specjalizacje'
+    body = '<p>Od poziomu ' + specLevel + ' specjalizacja daje trzy umiejętności. Pierwszy wybór jest darmowy. Zmiana w osadzie kosztuje ' +
+      retrain + ' złota.</p>'
+    specs.forEach((spec, i) => row('<span>' + spec.name + '<small>' + spec.intro + '</small></span>', () => {
+      choice = i
+      open('detail')
+    }, spec.icon, p.spec === i ? '✓' : '›'))
+    row('Wróć do talentów', () => open('t'))
+  } else if (menu === 'detail') {
+    const spec = specs[choice]
+    title = spec.name
+    body = '<p>' + spec.intro + '</p>' + skillList(spec)
+    if (p.spec === choice) body += '<b>Obecna specjalizacja</b>'
+    else if (p.level < specLevel) body += '<b>Dostępna od poziomu ' + specLevel + '.</b>'
+    else if (p.spec !== null && !safe(p.z, p.x, p.y)) body += '<b>Wróć do osady, żeby zmienić specjalizację.</b>'
+    else if (p.spec !== null && p.gold < retrain) body += '<b>Do zmiany brakuje ' + (retrain - p.gold) + ' złota.</b>'
+    else row('Wybierz • ' + spec.name, () => {
+      send('spec', choice)
+      close()
+    }, spec.icon, p.spec === null ? 'Bezpłatnie' : retrain + ' zł.')
+    row('Pozostałe specjalizacje', () => open('spec'))
+  } else if (menu === 'bestiary') {
+    title = 'Strażnicy podziemi'
+    body = '<p>Trofea wypadają również przy kolejnych zwycięstwach. ✦ oznacza wariant legendarny.</p>'
+    for (const g of gates) {
+      const boss = bosses[g.z - 1]
+      const trophy = trophyId(g.z, false)
+      const checks = [p.visited.includes(g.z), p.bosses.includes(g.z), p.chests.includes(11 + g.z)]
+      body += '<article><img alt="" src="' + guardian(g.z, boss.type, boss.color, 0).toDataURL() + '">' +
+        '<b>' + boss.name + '</b><br>' + g.name + ' (' + g.x + ', ' + g.y + ')<br>' +
+        ['Wejście', 'Strażnik', 'Skarb'].map((name, i) => (checks[i] ? '✓ ' : '○ ') + name).join(' · ') +
+        '<p>' + boss.hint + '</p><span class="r3">' + gear[trophy][0] +
+        (p.items.includes(trophy) ? ' ✓' : ' ○') + '</span> <span class="r4"> ✦' +
+        (p.items.includes(trophy + 1) ? ' ✓' : ' ○') + '</span><small>' + gear[trophy][1] + ' • ' +
+        powers[gear[trophy][5]] + '</small></article>'
+    }
+    footer = '↑ ↓ Przewijaj  ·  Esc Zamknij'
   } else if (menu === 'j') {
     title = 'Dziennik wypraw'
     body =
@@ -366,10 +473,11 @@ function show() {
         gates[p.z - 1].name +
         '</b> • ' +
         (p.chests.includes(11 + p.z) ? 'Skarb odnaleziony.' : gates[p.z - 1].clue) +
-        '<p>Komnata strażnika leży na północnym zachodzie. Unikaj czerwonych pól.</p>'
+        '<p>Na północnym zachodzie czeka <b>' + bosses[p.z - 1].name + '</b>. ' + bosses[p.z - 1].hint + '</p>'
     if (p.quest === -1) body += '<b>Porozmawiaj z Mirą w Dębowej Przystani [E], żeby rozpocząć pierwsze zadanie.</b>'
     else if (q) body += questSummary(q, questProgress(p))
     else body += '<b>Wszystkie zadania wykonane!</b>'
+    row('Strażnicy i trofea', () => open('bestiary'), 'book', p.bosses.length + ' / 15')
     row('Wybierz talenty', () => open('t'), 'star', 'T')
   } else if (menu === 'npc') {
     const n = dialog
@@ -450,8 +558,9 @@ function show() {
       '<div class="help">' +
       [
         ['WASD / strzałki', 'Ruch • Shift biegnij'],
-        ['Spacja', 'Przytrzymaj • cios co ' + (cooldowns[0] / 1000).toLocaleString('pl') + ' s'],
+        ['Spacja', (p.spec === 2 ? 'Łuk • ' : '') + 'Przytrzymaj • cios co ' + (cooldowns[0] / 1000).toLocaleString('pl') + ' s'],
         ['1 / 2', 'Ogień / leczenie grupy'],
+        ['5 / 6 / 7', 'Umiejętności specjalizacji [T]'],
         ['3 / 4', 'Zdrowie / mana'],
         ['E', 'Rozmowa, wejście, skarb'],
         ['C / I', 'Postać / ekwipunek'],
@@ -484,6 +593,7 @@ function show() {
     row('Zostań tutaj', close)
   }
   overlay.hidden = false
+  modal.classList.toggle('wide', ['i', 'spec', 'detail', 'bestiary', 't'].includes(menu))
   modal.innerHTML =
     '<button aria-label="Zamknij" class="close">×</button><h2>' +
     title +
@@ -510,7 +620,7 @@ function show() {
     }
   }
   if (menu === 'm') drawMap($('#atlas'), state, true)
-  index = Math.min(index, rows.length - 1)
+  index = rows.length ? Math.min(index, rows.length - 1) : 0
   select()
 }
 function saveCharacter() {
@@ -550,8 +660,13 @@ function action(k) {
       close()
       return
     }
-    if (k === 'arrowdown' || k === 'arrowup' || k === 'tab') {
-      if (!rows.length) return
+    if (menu === 'i' && (k === 'arrowleft' || k === 'arrowright')) {
+      filterGear(filter + (k === 'arrowright' ? 1 : -1))
+    } else if (k === 'arrowdown' || k === 'arrowup' || k === 'tab') {
+      if (!rows.length) {
+        modal.scrollBy(0, k === 'arrowup' ? -100 : 100)
+        return
+      }
       const min = menu === 'c' ? -1 : 0,
         n = rows.length - min
       index = ((index - min + (k === 'arrowup' || (k === 'tab' && held.has('shift')) ? -1 : 1) + n) % n) + min
@@ -585,7 +700,7 @@ function action(k) {
       send('use')
     }
   } else if (['c', 'i', 'j', 't', 'h', 'p', 'm', 'r'].includes(k)) open(k)
-  else if ([' ', '1', '2', '3', '4'].includes(k)) send('cast', Number(k))
+  else if ([' ', '1', '2', '3', '4', '5', '6', '7'].includes(k)) send('cast', Number(k))
 }
 let destination = null
 window.addEventListener('keydown', (ev) => {
@@ -627,6 +742,8 @@ document.addEventListener('click', (ev) => {
   if (b?.dataset.key) {
     action(b.dataset.key)
     b.blur()
+  } else if (b?.dataset.filter !== undefined) {
+    filterGear(Number(b.dataset.filter))
   } else if (b?.dataset.row !== undefined) {
     index = Number(b.dataset.row)
     rows[index]?.(1)
@@ -644,7 +761,7 @@ $('#view').onpointerdown = (ev) => {
     action('e')
     return
   }
-  if (state.mobs.some((m) => dist(m, { x, y }) <= 1 && dist(m, p) <= 1)) {
+  if (state.mobs.some((m) => dist(m, { x, y }) <= 1 && dist(m, p) <= (p.spec === 2 ? 6 : 1))) {
     action(' ')
     return
   }

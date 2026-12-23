@@ -27,8 +27,9 @@ W tej samej sieci wybierz **P** i skopiuj link LAN. Serwer wypisuje dostępne ad
 | Klawisze | Działanie |
 | --- | --- |
 | WASD lub strzałki, Shift | Ruch i bieg |
-| Spacja, 1, 2 | Miecz, kula ognia, leczenie drużyny |
+| Spacja, 1, 2 | Miecz lub łuk łowcy, kula ognia, leczenie drużyny |
 | 3, 4 | Mikstura zdrowia, mikstura many |
+| 5, 6, 7 | Umiejętności specjalizacji od poziomu 5 |
 | E | Rozmowa, wejście, wyjście, fontanna lub skrzynia |
 | C, I, T | Postać, ekwipunek, talenty |
 | J, M | Dziennik, mapa |
@@ -36,6 +37,28 @@ W tej samej sieci wybierz **P** i skopiuj link LAN. Serwer wypisuje dostępne ad
 | R | Powrót do osady po pięciu sekundach bez obrażeń |
 | H | Pomoc i włączanie dźwięku |
 | Strzałki, Enter, Esc | Nawigacja, potwierdzenie, zamknięcie |
+
+## Specjalizacje
+
+Naciśnij **T** i wybierz **Wybierz specjalizację**, żeby przejrzeć opisy, zużycie many i czas odnowienia umiejętności. Od 5. poziomu pierwszy wybór jest darmowy. Później możesz zmienić specjalizację w bezpiecznej strefie Dębowej Przystani za 150 złota. Zachowujesz talenty, wyposażenie i postępy.
+
+| Specjalizacja | 5 | 6 | 7 |
+| --- | --- | --- | --- |
+| Rycerz | Prowokacja | Szarża | Mur tarcz |
+| Berserker | Wir ostrzy | Furia | Egzekucja |
+| Łowca | Przebicie | Sidła | Wielostrzał |
+| Mag | Meteor | Lodowa nova | Teleportacja |
+| Kapłan | Odrodzenie | Błogosławieństwo | Aura leczenia |
+
+Łowca strzela spacją do 6 pól. Sidła znikają po odejściu na więcej niż 7 pól. Mag teleportuje się w kierunku, w którym patrzy. Kapłan może użyć Odrodzenia przed śmiertelnym ciosem, żeby raz odzyskać 40% zdrowia w ciągu następnych 10 sekund.
+
+## Strażnicy i łupy
+
+W **J → Strażnicy i trofea** sprawdzisz wskazówki do walk, odkryte wejścia, pokonanych strażników, skrzynie i kolekcję trofeów. Każdy z 15 strażników ma własny atak. Zejdź z pól oznaczonych wykrzyknikiem. Niektóre pozostaną niebezpieczne jeszcze przez kilka sekund. Vargor zmienia taktykę w połowie walki, a Malachar ma trzy fazy.
+
+Zwykły przeciwnik ma 18% szans na pozostawienie wyposażenia. W trudniejszych regionach częściej trafiają się cenniejsze przedmioty. Przywołane stworzenia nie dają nagród. Każde zwycięstwo nad strażnikiem daje jego trofeum w wersji epickiej (80%) lub legendarnej (20%). Każda postać w zasięgu nagrody losuje osobno. Duplikaty automatycznie zamieniają się w złoto.
+
+W **I** porównaj łupy z założonym wyposażeniem. Strzałkami w lewo i prawo przełączaj filtry. Filtr „Lepsze statystyki” porównuje sam atak lub obronę. Czerwony opis ostrzega o utracie mocy przy zmianie wyposażenia. Możesz nosić jednocześnie broń, pancerz, tarczę, amulet, hełm, buty, pierścień i rękawice. Moce działają po założeniu przedmiotu. Powtarzające się moce nie sumują się.
 
 ## Zapis postaci
 
@@ -45,7 +68,9 @@ Serwer zapisuje zmiany postaci co 15 sekund, po rozłączeniu i przy kontrolowan
 
 ## Wdrożenie na Netlify z GitHuba
 
-Potrzebujesz konta z dostępem do [Netlify Server](https://docs.netlify.com/build/server/) na planie kredytowym, np. Free. Usługa jest w fazie Early Access. Wystarczy jeden projekt Netlify. Komputer gospodarza może być wyłączony.
+Przed importem sprawdź **Usage & billing → Plan** w zespole, do którego trafi gra. [Netlify Server](https://docs.netlify.com/build/server/) działa na planach kredytowych, w tym Free. Starszy plan Legacy Free nie obsługuje serwera. Wystarczy jeden projekt Netlify. Komputer gospodarza może być wyłączony.
+
+Jeśli wdrożenie kończy się komunikatem `Netlify Server is only available on credit-based plans`, możesz zaimportować repozytorium w innym zespole z planem kredytowym. Jeśli wolisz zmienić plan obecnego zespołu, właściciel powinien najpierw sprawdzić warunki w **Usage & billing**. [Przejście z Legacy jest nieodwracalne](https://docs.netlify.com/manage/billing/billing-for-legacy-plans/billing-faq-for-legacy-plans/), a wyczerpanie kredytów na Free [wstrzymuje wszystkie projekty zespołu](https://docs.netlify.com/manage/billing/resume-paused-projects/). Po zmianie planu otwórz nieudane wdrożenie w **Deploys** i wybierz **Retry deploy**.
 
 1. Uruchom `pnpm install --frozen-lockfile` i `pnpm test`. Po przeglądzie zmian wyślij je na GitHub na gałąź `main`. Sprawdź, czy w repozytorium są też `netlify.toml`, `netlify/server/index.js`, `multiplayer.js`, `package.json` i `pnpm-lock.yaml`.
 2. W [panelu Netlify](https://app.netlify.com/) wybierz zespół, **Add new project → Import an existing project → GitHub** i wskaż repozytorium gry. Jeśli projekt jest już połączony z tą gałęzią, wysłanie zmian zwykle uruchamia wdrożenie automatycznie.

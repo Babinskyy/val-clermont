@@ -1,5 +1,7 @@
-import { canvas, pen, rng, prop, person, beast } from './art.js'
+import { canvas, pen, rng, prop, person, beast, guardian, icon } from './art.js'
 import { hash, region, object, walk, tile, gates, npcs, river } from './world.js'
+
+import { bosses } from './rpg.js'
 
 const T = 24,
   chunk = 8,
@@ -406,13 +408,40 @@ export function render(state, time) {
       sprites.push({ x: X(a), y: Y(j), img: beast(t, Math.floor(time / 450 + i + 50) % 2) })
     }
   }
+  if (state.trap?.z === z) ctx.drawImage(icon('trap'), X(state.trap.x) - 12, Y(state.trap.y) - 12)
   for (const a of [...mobs, ...players]) {
     if (a.z !== z) continue
     const monster = a.type !== undefined,
       b = a.id === id ? hero : interpolate(a, time)
     const x = X(b.x),
       y = Y(b.y)
-    if (monster && a.warning) {
+    if (a.boss) {
+      const boss = bosses[z - 1]
+      lights.push([x, y - 18, boss.color + '55'])
+      for (const area of [a.zone, a.warning]) {
+        if (!area) continue
+        const warning = area === a.warning
+        const color = warning ? '#ff6045' : boss.color
+        for (const [i, j] of area.tiles) {
+          const u = X(i), v = Y(j)
+          r(u - 12, v - 12, T, T, color + (warning ? '70' : '48'))
+          if (warning) {
+            for (const d of [-12, 11]) {
+              r(u + d, v - 12, 1, T, color)
+              r(u - 12, v + d, T, 1, color)
+            }
+            r(u - 1, v - 6, 2, 8, '#ffe1a0')
+            r(u - 1, v + 4, 2, 2, '#ffe1a0')
+          } else if (z === 15 && area.stage === 3) {
+            r(u - 11, v - 11, 22, 22, '#0f061c')
+            r(u - 9, v - 9, 18, 1, color)
+          } else {
+            e(u, v, 5 + Math.round(2 * Math.sin(time / 160)), 3, color)
+            e(u, v, 3, 2, '#201821')
+          }
+        }
+      }
+    } else if (monster && a.warning) {
       const u = X(a.warning.x),
         v = Y(a.warning.y)
       r(u - 36, v - 36, 72, 72, '#e424284d')
@@ -425,7 +454,8 @@ export function render(state, time) {
     sprites.push({
       x,
       y: y + (a.id === id ? 0.1 : 0),
-      img: monster ? beast(a.type, Math.floor(time / 320) % 2) : person(a, b.step),
+      img: a.boss ? guardian(z, a.type, bosses[z - 1].color, Math.floor(time / 320) % 2)
+        : a.hatch ? icon(z === 15 ? 'portal' : 'egg') : monster ? beast(a.type, Math.floor(time / 320) % 2) : person(a, b.step),
       actor: a,
       monster,
     })
@@ -485,17 +515,18 @@ export function render(state, time) {
     }
     if (a) {
       const mine = a.id === id,
-        yy = y - (monster ? 29 : 36)
+        yy = y - (a.boss ? 51 : monster ? 29 : 36)
       const bubble = bubbles.get(a.id)
       text(
         a.name + (monster ? ' • ' + a.level : ''),
         x,
         yy - 3,
-        monster ? '#ffcdab' : mine ? '#fff' : '#9cffff',
+        a.boss ? bosses[z - 1].color : monster ? '#ffcdab' : mine ? '#fff' : '#9cffff',
         monster ? 12 : 15,
       )
       r(x - 12, yy, 24, 4, '#161922')
       r(x - 11, yy + 1, Math.ceil((22 * a.hp) / a.max), 2, monster ? '#f34346' : '#56ed64')
+      if (a.burn) text('🔥', x + 17, yy, '#fb8', 13)
       if (bubble?.end > time) text(bubble.text.slice(0, 52), x, yy - 16, '#fff7b2')
     }
   }
@@ -520,6 +551,11 @@ export function render(state, time) {
           const angle = Math.atan2(ev.ty - ev.y, ev.tx - ev.x) + t * 7 - a * 0.095 - 0.5
           r(x + Math.cos(angle) * 19, y + Math.sin(angle) * 16, 2, 2, '#fff9cf')
         }
+    } else if (ev.kind === 'arrow' || ev.kind === 'frost') {
+      const u = Math.min(1, t * 3)
+      const dx = X(ev.tx) - x, dy = Y(ev.ty) - 10 - y
+      if (u < 1) l(x + dx * u, y + dy * u, x + dx * (u - 0.18), y + dy * (u - 0.18),
+        ev.kind === 'frost' ? '#4efcff' : '#ffe094', 2)
     } else if (ev.kind === 'bolt') {
       const u = Math.min(1, t * 3),
         a = x + (X(ev.tx) - x) * u,

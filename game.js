@@ -1,3 +1,6 @@
+import { bosses, specs, hasPower, rarities, rollLoot, specLevel, retrain } from './public/rpg.js'
+import { warn, resolveAttack, tickZone, phase } from './bosses.js'
+import { castSkill, tickSkills, group, heal, statuses } from './skills.js'
 import { randomUUID } from 'node:crypto'
 import {
   hash,
@@ -42,6 +45,7 @@ export function createPlayer(index) {
     level: 1,
     xp: 0,
     skills: [0, 0, 0],
+    spec: null,
     points: 0,
     items: [0, 1],
     equip: [0, 1],
@@ -120,6 +124,7 @@ export class Game {
   monsters = new Map()
   now = 0
   join(p, send) {
+    p.spec ??= null
     let n = 0
     const taken = (name) =>
       [...this.players.values()].some((t) => t.p.name.toLowerCase() === name.toLowerCase())
@@ -134,7 +139,7 @@ export class Game {
       p,
       send,
       id: randomUUID(),
-      cd: [0, 0, 0, 0, 0],
+      cd: Array(8).fill(0),
       next: 0,
       grace: this.now + 2500,
       move: null,
@@ -154,11 +159,19 @@ export class Game {
     const p = t.p
     Object.assign(p, { x: 0, y: 0, z: 0, hp: stats(p).hp, mp: stats(p).mp })
     t.move = null
+    delete t.trap
+    for (const key of Object.keys(statuses)) delete t[key]
   }
   item(t, id) {
     const p = t.p
-    unique(p.items, id)
-    this.note(t, 'Zdobywasz ' + gear[id][0] + '! Zobacz ekwipunek [I].')
+    if (p.items.includes(id)) {
+      const price = 3 + 5 * gear[id][4]
+      p.gold += price
+      this.note(t, 'Duplikat • ' + gear[id][0] + ' • +' + price + ' złota')
+      return
+    }
+    p.items.push(id)
+    this.note(t, rarities[gear[id][4]] + ' łup • ' + gear[id][0] + '! Zobacz ekwipunek [I].')
     this.effect(p, 'loot', '+ ' + gear[id][0])
   }
   checkQuest(t, wasReady) {
@@ -180,6 +193,8 @@ export class Game {
     if (quests[p.quest]?.counts(m)) p.hunt++
     if (special) unique(p.bosses, m.z)
     this.note(t, m.name + ' pokonany! +' + xp + ' PD, +' + gold + ' złota.')
+    const loot = rollLoot(m)
+    if (loot !== null) this.item(t, loot)
     if (p.kills % 4 === 0) {
       p.red++
       this.note(t, 'Łup • Mikstura zdrowia +1')
@@ -194,14 +209,14 @@ export class Game {
       p.hp = stats(p).hp
       p.mp = stats(p).mp
       this.effect(p, 'level', 'Poziom ' + p.level + '!')
-      this.note(t, 'Awans! Wybierz talent [T].')
+      this.note(t, p.level === specLevel ? 'Wybierz specjalizację [T]!' : 'Awans! Wybierz talent [T].')
     }
     this.checkQuest(t, wasReady)
   }
   // Scale at the start of combat, including a spell cast before the first
   // monster turn. Once wounded, a monster keeps its health pool for the fight.
   scaleMonster(m) {
-    if (m.hp !== m.max) return
+    if (m.owner || m.hp !== m.max) return
     let count = 0
     let level = 1
     for (const { p } of this.players.values()) {
@@ -213,45 +228,72 @@ export class Game {
     m.level = m.rank + level - 1
     m.hp = m.max = monsterHealth(m, count)
   }
+  targets(p, range) {
+    if (safe(p.z, p.x, p.y)) return []
+    return [...this.monsters.values()]
+      .filter((m) => m.hp > 0 && near(p, m, range) && line(p, m))
+      .sort((a, b) => dist(p, a) - dist(p, b) || a.hp - b.hp)
+  }
+  hit(t, m, amount, fire = false, periodic = false) {
+    if (m.hp <= 0) return
+    const p = t.p
+    this.scaleMonster(m)
+    if (!periodic) {
+      if (m.boss && m.z === 7 && m.warning) {
+        const [dx, dy] = m.warning.facing
+        if ((p.x - m.x) * dx + (p.y - m.y) * dy > 0) {
+          this.effect(m, 'mana', 'Blok')
+          return
+        }
+      }
+      const s = stats(p)
+      if (t.rage > this.now) amount *= 1.5
+      if (t.bless > this.now) amount *= 1.3
+      if (hasPower(s, 'crit') && Math.random() < 0.1) amount *= 2
+      amount = Math.round(amount)
+      if (hasPower(s, 'drain')) heal(this, t, Math.min(m.hp, amount) * 0.05)
+      if (fire && hasPower(s, 'burn'))
+        m.burn = { source: t.id, next: this.now + 1000, ticks: 4, amount: Math.ceil(amount * 0.15) }
+    }
+    m.hp -= amount
+    this.effect(m, 'hit', '−' + amount)
+    if (m.hp > 0) return
+    if (m.owner) {
+      this.monsters.delete(m.id)
+      return
+    }
+    m.respawn = this.now + (m.boss ? 90000 : 26000)
+    if (m.boss) {
+      for (const add of this.monsters.values()) if (add.owner === m.id) this.monsters.delete(add.id)
+    }
+    for (const ally of this.players.values()) if (near(m, ally.p, 8)) this.reward(ally, m)
+  }
   cast(t, i) {
-    if (!Number.isInteger(i) || i < 0 || i > 4 || t.cd[i] > this.now) return
+    if (!Number.isInteger(i) || i < 0 || i > 7 || t.cd[i] > this.now) return
+    if (i >= 5) return castSkill(this, t, i)
     const p = t.p,
       s = stats(p),
       magic = p.skills[2]
     const cost = [0, 12, 20, 0, 0][i]
     if (cost > p.mp) return this.note(t, 'Brakuje many. Użyj mikstury [4].')
     if (i === 0 || i === 1) {
-      let targets = [...this.monsters.values()]
-        .filter((m) => !safe(p.z, p.x, p.y) && m.hp > 0 && near(p, m, i ? 6 : 1) && line(p, m))
-        .sort((a, b) => dist(p, a) - dist(p, b) || a.hp - b.hp)
-      if (!targets.length) {
+      const bow = !i && p.spec === 2
+      const targets = this.targets(p, i || bow ? 6 : 1)
+      const target = targets[0]
+      if (!target) {
         if (i) this.note(t, 'Brak celu w zasięgu 6 pól.')
         return
       }
-      const target = targets[0]
-      targets = i ? targets.filter((m) => dist(m, target) <= 2) : [target]
       p.mp -= cost
-      this.effect(p, i ? 'bolt' : 'slash', '', target)
-      for (const m of targets) {
-        this.scaleMonster(m)
-        const damage =
-          Math.round(s.atk * (i ? 1.65 : 1)) + Math.floor(Math.random() * 4) + (i ? 7 * magic : 0)
-        m.hp -= damage
-        this.effect(m, 'hit', '−' + damage)
-        if (m.hp <= 0) {
-          m.respawn = this.now + (m.boss ? 90000 : 26000)
-          for (const ally of this.players.values()) if (near(m, ally.p, 8)) this.reward(ally, m)
-        }
+      this.effect(p, i ? 'bolt' : bow ? 'arrow' : 'slash', '', target)
+      for (const m of i ? targets.filter((m) => dist(m, target) <= 2) : [target]) {
+        const damage = Math.round(s.atk * (i ? 1.65 : 1)) + Math.floor(Math.random() * 4) + (i ? 7 * magic : 0)
+        this.hit(t, m, damage, !!i)
       }
     } else if (i === 2) {
       p.mp -= cost
-      for (const ally of this.players.values())
-        if (near(ally.p, p, 5)) {
-          const a = ally.p,
-            h = Math.min(stats(a).hp - a.hp, 55 + magic * 12 + 5 * p.level)
-          a.hp += h
-          this.effect(a, 'heal', '+' + h)
-        }
+      const amount = (55 + magic * 12 + 5 * p.level) * (hasPower(s, 'cure') ? 1.25 : 1)
+      for (const ally of group(this, p)) heal(this, ally, amount)
     } else {
       const k = i === 3 ? 'hp' : 'mp',
         b = i === 3 ? 'red' : 'blue'
@@ -301,6 +343,19 @@ export class Game {
       if (v === 1) p.hp += healthTalent
       if (v === 2) p.mp += 15
       this.effect(p, 'level', 'Talent +1')
+    }
+    if (a === 'spec') {
+      if (p.level < specLevel || !Number.isInteger(v) || !specs[v] || v === p.spec) return
+      if (p.spec !== null) {
+        if (!safe(p.z, p.x, p.y)) return this.note(t, 'Zmień specjalizację w osadzie.')
+        if (p.gold < retrain) return this.note(t, 'Brakuje złota.')
+        p.gold -= retrain
+        t.cd.fill(0, 5)
+        for (const key of Object.keys(statuses)) delete t[key]
+        delete t.trap
+      }
+      p.spec = v
+      this.note(t, specs[v].name + ' • Nowe umiejętności [5] [6] [7]')
     }
     if (a === 'equip' && p.items.includes(v)) {
       p.equip = p.equip.filter((id) => gear[id][1] !== gear[v][1])
@@ -403,7 +458,7 @@ export class Game {
     }
   }
   step(t) {
-    if (!t.move || this.now < t.next || this.now > t.until) return
+    if (t.root > this.now || !t.move || this.now < t.next || this.now > t.until) return
     const [dx, dy, fast] = t.move,
       p = t.p
     p.dir = dy > 0 ? 0 : dy < 0 ? 3 : dx < 0 ? 1 : 2
@@ -415,7 +470,10 @@ export class Game {
       p.y += dy
     } else if (dx && walk(p.z, p.x + dx, p.y)) p.x += dx
     else if (dy && walk(p.z, p.x, p.y + dy)) p.y += dy
-    t.next = this.now + (fast ? 125 : 180) * (dx && dy ? 1.4 : 1)
+    const speed = hasPower(stats(p), 'haste') ? 1.15 : 1
+    // Keep fractional steps between ticks so small speed bonuses also affect running.
+    const interval = (fast ? 125 : 180) * (dx && dy ? 1.4 : 1) * (t.slow > this.now ? 2 : 1)
+    t.next = (speed > 1 && this.now - t.next < 50 ? t.next : this.now) + interval / speed
   }
   occupiedTiles() {
     const occupied = new Set()
@@ -446,7 +504,7 @@ export class Game {
         const rank = tier(z, x, y),
           level = rank + p.level - 1
         const type = boss
-          ? 5
+          ? bosses[z - 1].type
           : z
             ? gates[z - 1].sewer
               ? hash(i, j, z) < 0.28
@@ -468,7 +526,7 @@ export class Game {
           max,
           type,
           boss: !!boss,
-          name: boss ? 'Strażnik' : enemies[type],
+          name: boss ? bosses[z - 1].name : enemies[type],
           next: 0,
           attack: 0,
         })
@@ -476,9 +534,17 @@ export class Game {
   }
   damage(t, amount) {
     const p = t.p
-    p.hp -= amount
+    if (t.wall > this.now) amount *= 0.5
+    if (hasPower(stats(p), 'ward')) amount *= 0.85
+    p.hp -= Math.ceil(amount)
     t.lastHit = this.now
-    this.effect(p, 'hurt', '−' + amount)
+    this.effect(p, 'hurt', '−' + Math.ceil(amount))
+    if (p.hp <= 0 && t.rebirth > this.now) {
+      delete t.rebirth
+      p.hp = Math.ceil(stats(p).hp * 0.4)
+      this.effect(p, 'heal', 'Odrodzenie!')
+      return
+    }
     if (p.hp <= 0) {
       this.home(t)
       this.note(t, 'Padasz w walce. Mira przywraca cię do życia w osadzie.')
@@ -488,11 +554,12 @@ export class Game {
     this.now = now
     for (const t of this.players.values()) {
       this.step(t)
+      tickSkills(this, t)
       const p = t.p
       if (!(t.regen > now)) {
         const s = stats(p),
           rest = safe(p.z, p.x, p.y)
-        p.mp = Math.min(s.mp, p.mp + (rest ? 6 : 2))
+        p.mp = Math.min(s.mp, p.mp + (rest ? 6 : 2) + (hasPower(s, 'flow') ? 2 : 0))
         if (rest || t.lastHit + 4000 < now) p.hp = Math.min(s.hp, p.hp + (rest ? 20 : 4))
         t.regen = now + 1000
       }
@@ -508,14 +575,35 @@ export class Game {
         if (m.respawn <= now) this.monsters.delete(m.id)
         continue
       }
-      if (m.next > now) continue
+      if (m.owner && (m.expires <= now || !this.monsters.has(m.owner))) {
+        this.monsters.delete(m.id)
+        continue
+      }
+      if (m.burn?.next <= now) {
+        const t = this.players.get(m.burn.source)
+        if (t && near(t.p, m, 8)) this.hit(t, m, m.burn.amount, false, true)
+        m.burn.next = now + 1000
+        if (!--m.burn.ticks || !t) delete m.burn
+        if (m.hp <= 0) continue
+      }
+      if (m.hatch > now) continue
+      if (m.hatch) {
+        m.name = m.z === 15 ? 'Widmo' : 'Pająk'
+        delete m.hatch
+        this.effect(m, 'mana', m.name)
+      }
+      if (m.zone) tickZone(this, m)
+      if (m.next > now || m.stun > now) continue
       m.next = now + 400
       if (m.warning) {
         if (now < m.warning.at) continue
-        for (const t of this.players.values()) {
-          if (near(t.p, m.warning, 1) && !safe(t.p.z, t.p.x, t.p.y)) this.damage(t, 14 + 3 * m.level)
+        if (m.boss) resolveAttack(this, m, occupied)
+        else {
+          for (const t of this.players.values()) {
+            if (near(t.p, m.warning, 1) && !safe(t.p.z, t.p.x, t.p.y)) this.damage(t, 14 + 3 * m.level)
+          }
+          this.effect(m.warning, 'hurt', 'Wstrząs!')
         }
-        this.effect(m.warning, 'hurt', 'Wstrząs!')
         m.warning = null
         m.attack = now + 850
         continue
@@ -524,6 +612,11 @@ export class Game {
         r = 7
       for (const t of this.players.values()) {
         if (!near(m, t.p, 8) || safe(t.p.z, t.p.x, t.p.y) || t.grace > now) continue
+        if (m.tauntUntil > now && m.taunt === t.id) {
+          target = t
+          r = dist(m, t.p)
+          break
+        }
         if (dist(m, t.p) < r) {
           target = t
           r = dist(m, t.p)
@@ -537,7 +630,11 @@ export class Game {
       const p = target.p
       this.scaleMonster(m)
       // Heavier creatures telegraph their strike. Both players can dodge it.
-      if ((m.boss || m.rank >= 4) && r <= 3 && !(m.special > now) && line(m, p)) {
+      if (m.boss && r <= 5 && !(m.special > now) && line(m, p)) {
+        warn(m, p, now)
+        continue
+      }
+      if (!m.owner && !m.boss && m.rank >= 4 && r <= 3 && !(m.special > now) && line(m, p)) {
         m.warning = { x: p.x, y: p.y, z: p.z, at: now + 1150 }
         m.special = now + 6500
         continue
@@ -562,13 +659,17 @@ export class Game {
     })
     for (const t of this.players.values()) {
       const mobs = []
-      for (const m of this.monsters.values()) if (m.hp > 0 && near(m, t.p, 21)) mobs.push(m)
+      for (const m of this.monsters.values()) if (m.hp > 0 && near(m, t.p, 21)) {
+        mobs.push(m.boss ? { ...m, phase: phase(m) } : m)
+      }
       t.send({
         type: 'state',
         me: t.p,
         id: t.id,
         players,
         mobs,
+        trap: t.trap,
+        statuses: Object.keys(statuses).filter((k) => t[k] > this.now).map((k) => statuses[k]),
         cd: t.cd.map((at) => Math.max(0, at - this.now)),
       })
     }

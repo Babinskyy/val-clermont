@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { WebSocket } from 'ws'
 import { createPlayer } from '../game.js'
+import { trophyId } from '../public/rpg.js'
 import { attachGame } from '../multiplayer.js'
 import { start } from '../server.js'
 
@@ -144,4 +145,29 @@ test('Zajęta postać i błąd odczytu nie zamieniają powracającego gracza w g
   assert.equal(back.token, token)
   await resume()
   assert.equal(game.players.size, 1)
+})
+
+test('Zapis v1 bez specjalizacji zachowuje relikty, nową klasę i trofeum po restarcie', async (t) => {
+  const token = randomUUID()
+  const player = { ...createPlayer(0), level: 5, items: [0, 1, 12], equip: [0, 1, 12], chests: [12] }
+  delete player.spec
+  const data = new Map([[token, JSON.stringify({ version: 1, player })]])
+  const store = { get: (key) => data.get(key), set: (key, value) => data.set(key, value) }
+  const first = await serve(t, store)
+  const { ws } = await connect(first.addr, token, true)
+  const old = await wait(ws, (m) => m.me)
+  assert.equal(old.me.spec, null)
+  assert.deepEqual(old.me.equip, player.equip)
+  const id = trophyId(1, true)
+  first.game.item(first.game.players.get(old.id), id)
+  ws.send(JSON.stringify({ action: 'spec', value: 2 }))
+  ws.send(JSON.stringify({ action: 'equip', value: id }))
+  await wait(ws, (m) => m.me?.spec === 2 && m.me.equip.includes(id))
+  await first.shutdown()
+  const second = await serve(t, store)
+  const back = await connect(second.addr, token, true)
+  const { me } = await wait(back.ws, (m) => m.me)
+  assert.equal(me.spec, 2)
+  assert.deepEqual(me.equip, [...player.equip, id])
+  assert.deepEqual(me.chests, [12])
 })

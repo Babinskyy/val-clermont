@@ -679,6 +679,56 @@ export function icon(name) {
       silver = '#b8d7e8',
       blue = '#4dafff'
     switch (name) {
+      case 'bow':
+        for (const [w, c] of [[4, ink], [2, gold]]) {
+          l(3, 5, 14, 8, c, w)
+          l(14, 8, 18, 19, c, w)
+        }
+        l(3, 5, 18, 19, white)
+        l(3, 20, 20, 3, silver, 2)
+        r(16, 3, 6, 2, white)
+        r(20, 3, 2, 6, white)
+        break
+      case 'trap':
+        e(12, 14, 11, 6, ink)
+        e(12, 14, 9, 4, silver)
+        e(12, 14, 8, 3, ink)
+        for (let x = 4; x < 22; x += 5) l(x, 17, x - 1, 11, white, 2)
+        box(9, 8, 6, 5, wood, gold, ink)
+        break
+      case 'ring':
+        e(12, 14, 9, 8, gold)
+        e(12, 14, 6, 5, ink)
+        box(7, 2, 11, 9, '#b757cb', white, ink)
+        break
+      case 'helm':
+        e(12, 11, 10, 9, silver)
+        box(2, 11, 21, 10, '#658ca7', silver, ink)
+        r(4, 12, 17, 3, ink)
+        r(11, 9, 3, 12, gold)
+        break
+      case 'boots':
+      case 'gloves':
+        for (const x of [1, 12]) {
+          box(x, 4, 9, 16, oak, gold, ink)
+          if (name === 'boots') box(x, 15, 12, 7, wood, light, ink)
+          else for (let i = 0; i < 4; i++) r(x + i * 2, 1 + i % 2, 2, 9, i % 2 ? silver : stone)
+          r(x + 1, 11, 7, 2, gold)
+        }
+        break
+      case 'portal':
+        e(12, 12, 10, 11, '#4d2575')
+        e(12, 12, 8, 10, '#c891ff')
+        e(12, 12, 6, 8, '#190d30')
+        l(13, 6, 9, 12, '#d6a9ff', 2)
+        l(14, 11, 10, 17, '#a265e0', 2)
+        break
+      case 'egg':
+        e(12, 13, 8, 10, ink)
+        e(12, 13, 7, 9, '#efc3ed')
+        e(10, 10, 2, 3, white)
+        e(15, 16, 2, 2, '#c1659d')
+        break
       case 'blade':
       case 'sword':
         for (const [w, c, d] of [
@@ -834,5 +884,83 @@ export function icon(name) {
         )
         break
     }
+  })
+}
+
+// Silhouettes and ornaments are cached for each of the two animation frames.
+export function guardian(z, type, color, step) {
+  return art('guardian-' + z + '-' + step, 68, 54, ({ ctx, r, e, l, box }) => {
+    const y = 8 + step
+    function spike(x, top, size) {
+      for (let i = 0; i <= size; i++) {
+        const d = Math.floor(i / 3)
+        r(x - d, top + i, 2 * d + 1, 1, ink)
+        if (d) r(x - d + 1, top + i, 2 * d - 1, 1, color)
+      }
+    }
+    for (const d of [-1, 1]) {
+      const x = 34 + d * 22
+      if (z === 13 || z === 15) {
+        for (let i = 0; i < 21; i++) {
+          const a = 34 + d * (12 + i)
+          const b = y + 16 - i
+          r(a, b, 1, 23 + i % 7, ink)
+          r(a, b + 3, 1, 17 + i % 7, z === 13 ? '#a92f2a' : '#573584')
+          r(a, b + 2, 1, 2, color)
+        }
+      }
+      if ([3, 6, 8, 9, 12].includes(z)) {
+        l(x, y + 9, x - d * 4, 50, ink, 5)
+        l(x + 1, y + 9, x - d * 4 + 1, 49, z === 6 ? oak : gold, 2)
+        if (z === 12) box(x - 6, y, 13, 18, '#b92324', gold, ink)
+        else if (z === 6) {
+          e(x, y + 6, 10, 8, '#285131')
+          e(x - 3, y + 3, 7, 5, color)
+        } else {
+          for (const i of [-5, 0, 5]) spike(x + i, y + (i ? 5 : 0), 11)
+        }
+      }
+      if ([2, 10, 11].includes(z)) {
+        for (let i = 0; i < 4; i++) {
+          l(34 + d * 9, 39, x + d * (5 - i * 2), y + 9 + i * 6, ink, 5)
+          l(34 + d * 9, 39, x + d * (5 - i * 2), y + 9 + i * 6, color, 2)
+        }
+      }
+      if (z === 5 || z === 7) box(x - 6, y + 16, 14, 24, stone, color, ink)
+      if (z === 4) e(x, 47, 9, 5 + step, color)
+    }
+    if (z === 14) {
+      for (let i = 0; i < 36; i++) {
+        const x = 34 + Math.round(14 * Math.sin(i / 6 + step / 3))
+        e(x, 48 - i, 8, 5, ink)
+        e(x, 47 - i, 7, 4, i % 6 < 3 ? '#457437' : '#619a40')
+      }
+      e(26, 14, 13, 10, ink)
+      e(26, 13, 12, 9, color)
+      r(19, 13, 4, 4, ink)
+      r(14, 21, 10, 2, '#ff4444')
+      return
+    }
+    ctx.drawImage(beast(type, step), 8, 7, 52, 47)
+    if (z === 1 || z === 4 || z === 8) {
+      const top = z === 8 ? y - 7 : y + 6
+      for (const x of [24, 34, 44]) spike(x, top, 12)
+      box(21, top + 10, 27, 6, gold, '#fffcca', ink)
+      r(32, top + 9, 5, 6, color)
+    }
+    if (z === 13 || z === 15 || z === 7) {
+      for (const d of [-1, 1]) {
+        l(34 + d * 12, 17, 34 + d * 21, y - 6, ink, 5)
+        l(35 + d * 12, 17, 35 + d * 21, y - 5, color, 2)
+      }
+      if (z === 13) {
+        box(22, y + 15, 25, 12, '#a63d22', color, ink)
+        for (const x of [26, 39]) r(x, y + 18, 4, 4, ink)
+      }
+    }
+    if (z === 11) for (let i = 0; i < 5; i++) e(24 + i * 5, y + 22, 1, 2, color)
+    e(34, 42, 5, 5, ink)
+    e(34, 41, 4, 4, color)
+    r(33, 38, 2, 4, '#fff')
   })
 }
