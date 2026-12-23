@@ -830,3 +830,21 @@ body:has(#overlay:not([hidden])) #toast {
   .filters button { font-size: 12px; padding: 3px 6px }
   #modal:has(.filters) .row { scroll-margin-top: 145px }
 }
+#modal .branch { border-left: 2px solid #977041; padding-left: 10px }
+#modal .target { color: #83f5fc }
+#modal .row span { overflow-wrap: anywhere }
+#modal .row .branch small { color: #b7d8c8 }
+#tracked {
+  position: absolute;
+  top: 205px;
+  right: 20px;
+  max-width: 240px;
+  line-height: 1.4;
+  color: #96f2f4;
+}
+@media (max-width: 1020px) {
+  #tracked { top: 172px; max-width: 185px; font-size: 12px }
+}
+@media (max-width: 780px), (max-height: 550px) {
+  #tracked { display: none }
+}

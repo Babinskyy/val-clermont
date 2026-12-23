@@ -1,6 +1,7 @@
 import { canvas, pen, rng, prop, person, beast, guardian, icon } from './art.js'
 import { hash, region, object, walk, tile, gates, npcs, river } from './world.js'
 
+import { mapGoals, npcMark, markColors } from './adventures.js'
 import { bosses } from './rpg.js'
 
 const T = 24,
@@ -505,13 +506,10 @@ export function render(state, time) {
     }
     if (npc) {
       text(npc.name, x, y - 34, '#ffe49a', 15)
-      if (!npc.id) {
-        const yy = y - 54 + Math.round(Math.sin(time / 320))
-        e(x, yy, 6, 7, '#482614')
-        e(x, yy, 5, 6, '#ffca37')
-        r(x - 1, yy - 4, 2, 5, '#562c16')
-        r(x - 1, yy + 2, 2, 2, '#562c16')
-      }
+      const mark = npcMark(p, npc.id)
+      const yy = y - 51 + Math.round(Math.sin(time / 320))
+      e(x, yy, 6, 6, '#2b1d16')
+      text(mark, x, yy + 5 / scale, markColors[mark], 15)
     }
     if (a) {
       const mine = a.id === id,
@@ -652,11 +650,20 @@ export function drawMap(c, state, full) {
   if (full && fog.has(z)) ctx.drawImage(fog.get(z).mask, 0, 0, w, w)
   const X = (x) => Math.round(w / 2 + ((x - (full ? 0 : p.x)) * w) / d),
     Y = (y) => Math.round(w / 2 + ((y - (full ? 0 : p.y)) * w) / d)
-  for (const o of z ? [{ x: 0, y: 0 }] : [...gates, ...npcs]) {
+  for (const o of z ? [{ x: 0, y: -2 }] : [...gates, ...npcs]) {
     const x = X(o.x),
       y = Y(o.y)
     e(x, y, 5, 5, '#251824')
-    e(x, y, 3, 3, o.role ? '#ffdc51' : '#e88bff')
+    const mark = o.role && npcMark(p, o.id)
+    e(x, y, 3, 3, mark ? markColors[mark] : '#e88bff')
+    if (mark && full) {
+      ctx.font = 'bold 14px Arial'
+      ctx.lineWidth = 3
+      ctx.strokeStyle = '#211019'
+      ctx.fillStyle = markColors[mark]
+      ctx.strokeText(mark, x + 3, y - 4)
+      ctx.fillText(mark, x + 3, y - 4)
+    }
   }
   if (!full)
     for (const m of state.mobs) {
@@ -665,6 +672,18 @@ export function drawMap(c, state, full) {
       e(x, y, 3, 3, '#451427')
       e(x, y, 2, 2, '#fb5147')
     }
+  for (const target of mapGoals(p, state.mobs)) {
+    const x = X(target.x), y = Y(target.y)
+    const size = full ? 10 : 7
+    for (const sign of [-1, 1]) {
+      for (const axis of [-1, 1]) {
+        for (let i = 0; i <= size; i++) {
+          const u = x + sign * i, v = y + axis * (size - i)
+          r(u - 1, v - 1, 3, 3, '#4efafa')
+        }
+      }
+    }
+  }
   for (const a of players)
     if (a.z === z) {
       const x = X(a.x),

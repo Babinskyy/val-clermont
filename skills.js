@@ -1,5 +1,6 @@
 import { dist, stats, walk, safe } from './public/world.js'
-import { hasPower, specs } from './public/rpg.js'
+import { trainedSkill } from './public/progression.js'
+import { hasPower } from './public/rpg.js'
 
 export const statuses = {
   rage: 'Furia', wall: 'Mur tarcz', bless: 'Błogosławieństwo', rebirth: 'Odrodzenie',
@@ -19,7 +20,7 @@ export function group(game, p) {
 
 export function castSkill(game, t, i) {
   const p = t.p, now = game.now
-  const skill = specs[p.spec]?.skills[i - 5]
+  const skill = trainedSkill(p, i - 5)
   if (!skill) return
   const { cost, seconds, id } = skill
   if (p.mp < cost) return game.note(t, 'Brakuje many. Użyj mikstury [4].')
@@ -48,9 +49,10 @@ export function castSkill(game, t, i) {
         m.taunt = t.id
         m.tauntUntil = now + 5000
       }
-      if (id === 'charge' || id === 'nova') m.stun = now + (id === 'charge' ? 1000 : 2000)
+      if (id === 'charge' || id === 'nova') m.stun = now + (id === 'charge' ? 1000 : 2000 + (s.freeze ?? 0))
       game.effect(p, id === 'meteor' ? 'bolt' : id === 'nova' ? 'frost' : dist(m, p) > 2 ? 'arrow' : 'slash', '', m)
-      game.hit(t, m, Math.round(s.atk * factor) + magic)
+      const fire = id === 'meteor' ? 1 + (s.fire ?? 0) / 100 : 1
+      game.hit(t, m, (Math.round(s.atk * factor) + magic) * fire)
     }
   } else if (id === 'blink') {
     const [dx, dy] = [[0, 1], [-1, 0], [1, 0], [0, -1]][p.dir]
@@ -78,7 +80,8 @@ export function castSkill(game, t, i) {
 
 export function tickSkills(game, t) {
   if (t.aura > game.now && t.pulse <= game.now) {
-    const amount = (14 + 3 * t.p.skills[2]) * (hasPower(stats(t.p), 'cure') ? 1.25 : 1)
+    const s = stats(t.p)
+    const amount = (14 + 3 * t.p.skills[2]) * (hasPower(s, 'cure') ? 1.25 : 1) * (1 + (s.healing ?? 0) / 100)
     for (const ally of group(game, t.p)) heal(game, ally, amount)
     t.pulse = game.now + 1000
   }

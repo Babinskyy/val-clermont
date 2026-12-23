@@ -1,4 +1,5 @@
-import { populateGear, slotStat } from './rpg.js'
+import { applyPassives, itemStats } from './progression.js'
+import { populateGear } from './rpg.js'
 // Tile coordinates address the centre of each walkable cell. The server and
 // renderer construct identical scenery, entrances and collision maps.
 export function hash(x, y, s = 0) {
@@ -227,18 +228,19 @@ export const baseHealth = 200
 export const healthTalent = 30
 export const cooldowns = [1400, 5000, 8000, 6000, 6000]
 export function stats(p) {
-  let atk = 7 + 2 * p.level + 4 * p.skills[0],
+  const atk = 7 + 2 * p.level + 4 * p.skills[0],
     def = p.skills[1],
     hp = baseHealth + (p.level - 1) * 24 + healthTalent * p.skills[1],
     mp = 60 + 5 * (p.level - 1) + 15 * p.skills[2]
   const powers = []
+  const result = { atk, def, hp, mp, powers }
   for (const id of p.equip) {
-    const [, slot, val, , , power] = gear[id]
+    const power = gear[id][5]
     if (power && !powers.includes(power)) powers.push(power)
-    if (slotStat[slot] === 'atk') atk += val
-    else def += val
+    const item = itemStats(p, id, gear[id])
+    for (const key of Object.keys(item)) result[key] += item[key]
   }
-  return { atk, def, hp, mp, powers }
+  return applyPassives(p, result)
 }
 
 const objects = new Map(),
@@ -260,14 +262,15 @@ for (const npc of npcs) {
   clearing(npc.x, npc.y, 1)
   add(npc.x, npc.y, 'npc', npc, 1, 1)
 }
-for (const [x, y, id] of [
+export const surfaceChests = [
   [17, -14, 2],
   [-72, -64, 3],
   [-39, 18, 4],
   [26, 78, 5],
   [103, -101, 6],
   [112, 121, 7],
-]) {
+]
+for (const [x, y, id] of surfaceChests) {
   clearing(x, y, 2)
   add(x, y, 'chest', id)
   add(x + 1, y - 1, 'rock', 0, 1, 1)

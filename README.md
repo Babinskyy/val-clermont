@@ -38,9 +38,25 @@ W tej samej sieci wybierz **P** i skopiuj link LAN. Serwer wypisuje dostępne ad
 | H | Pomoc i włączanie dźwięku |
 | Strzałki, Enter, Esc | Nawigacja, potwierdzenie, zamknięcie |
 
+## Zlecenia, mapa i bestiariusz
+
+Ośmioro mieszkańców oferuje łącznie 28 zadań pobocznych. Porozmawiaj z mieszkańcem (**E**), otwórz **Zlecenia poboczne** i wybierz **Przyjmij i śledź**. Wracaj do tej samej osoby po złoto i PD. Zlecenia są jednorazowe i możesz realizować kilka naraz. Rozmowy i polowania liczą się od przyjęcia zlecenia. Wcześniejsze wizyty w podziemiach, otwarte skrzynie i pokonani strażnicy także zaliczają się do celów.
+
+W **J → Zadania poboczne** wybierzesz śledzone zlecenie lub wrócisz do śledzenia kampanii. Turkusowy romb na mapie **M** i minimapie oznacza cel. Przy polowaniu pokazuje przykładowe siedlisko oraz pobliskie cele. W podziemiach może prowadzić do skrzyni, strażnika lub wyjścia.
+
+| Symbol nad mieszkańcem | Znaczenie |
+| --- | --- |
+| ! | Dostępne zadanie |
+| ? | Nagroda do odebrania |
+| ◆ | Rozmowa potrzebna do zadania |
+| … | Zadanie w toku |
+| ✓ | Zakończone zadania |
+
+W **J → Bestiariusz** znajdziesz portrety, przykładowe siedliska, wytrzymałość i wskazówki do walki z siedmioma gatunkami. Liczniki gatunków obejmują zwykłe potwory od tej aktualizacji. Starsze zapisy zachowują łączną liczbę pokonanych przeciwników.
+
 ## Specjalizacje
 
-Naciśnij **T** i wybierz **Wybierz specjalizację**, żeby przejrzeć opisy, zużycie many i czas odnowienia umiejętności. Od 5. poziomu pierwszy wybór jest darmowy. Później możesz zmienić specjalizację w bezpiecznej strefie Dębowej Przystani za 150 złota. Zachowujesz talenty, wyposażenie i postępy.
+Naciśnij **T** i wybierz **Wybierz specjalizację**, żeby przejrzeć opisy, zużycie many i czas odnowienia umiejętności. Od 5. poziomu pierwszy wybór jest darmowy. Później możesz zmienić specjalizację w bezpiecznej strefie Dębowej Przystani za 150 złota. Zachowujesz talenty podstawowe, wyposażenie i postępy. Punkty klasy wracają do rozdania w nowym drzewku.
 
 | Specjalizacja | 5 | 6 | 7 |
 | --- | --- | --- | --- |
@@ -52,6 +68,10 @@ Naciśnij **T** i wybierz **Wybierz specjalizację**, żeby przejrzeć opisy, zu
 
 Łowca strzela spacją do 6 pól. Sidła znikają po odejściu na więcej niż 7 pól. Mag teleportuje się w kierunku, w którym patrzy. Kapłan może użyć Odrodzenia przed śmiertelnym ciosem, żeby raz odzyskać 40% zdrowia w ciągu następnych 10 sekund.
 
+W **T → Drzewko** wydajesz punkty klasy. Od poziomu 5 włącznie dostajesz po 2 na poziom, maksymalnie 18. Dotyczy to też starszych postaci. Każda z trzech gałęzi ma umiejętność aktywną i talent pasywny. Za każdą z trzech rang aktywnych płacisz 1 pkt. Każda obniża koszt o 1 many i czas odnowienia o 10% wartości bazowej oraz pozwala kupić jedną rangę pasywną za kolejny punkt.
+
+W bezpiecznej strefie użyj **T → Resetuj talenty**. Za 100 złota odzyskasz wszystkie wydane punkty podstawowe i klasowe. Specjalizacja pozostaje bez zmian.
+
 ## Strażnicy i łupy
 
 W **J → Strażnicy i trofea** sprawdzisz wskazówki do walk, odkryte wejścia, pokonanych strażników, skrzynie i kolekcję trofeów. Każdy z 15 strażników ma własny atak. Zejdź z pól oznaczonych wykrzyknikiem. Niektóre pozostaną niebezpieczne jeszcze przez kilka sekund. Vargor zmienia taktykę w połowie walki, a Malachar ma trzy fazy.
@@ -59,6 +79,13 @@ W **J → Strażnicy i trofea** sprawdzisz wskazówki do walk, odkryte wejścia,
 Zwykły przeciwnik ma 18% szans na pozostawienie wyposażenia. W trudniejszych regionach częściej trafiają się cenniejsze przedmioty. Przywołane stworzenia nie dają nagród. Każde zwycięstwo nad strażnikiem daje jego trofeum w wersji epickiej (80%) lub legendarnej (20%). Każda postać w zasięgu nagrody losuje osobno. Duplikaty automatycznie zamieniają się w złoto.
 
 W **I** porównaj łupy z założonym wyposażeniem. Strzałkami w lewo i prawo przełączaj filtry. Filtr „Lepsze statystyki” porównuje sam atak lub obronę. Czerwony opis ostrzega o utracie mocy przy zmianie wyposażenia. Możesz nosić jednocześnie broń, pancerz, tarczę, amulet, hełm, buty, pierścień i rękawice. Moce działają po założeniu przedmiotu. Powtarzające się moce nie sumują się.
+
+## Premie, ulepszenia i sprzedaż
+
+Nowo zdobyte wyposażenie z losowych łupów i trofea otrzymują dodatkową premię do ataku, obrony, zdrowia lub many. Im wyższa rzadkość, tym większa może być premia. Wartość pozostaje taka sama po zmianie sprzętu i ponownym wejściu do gry. Wcześniej zdobyte przedmioty zachowują dotychczasowe statystyki.
+
+- U Bruna, Stena lub Erwina wybierz **Ulepsz wyposażenie**. Każdy stopień od +1 do +10 dodaje 1 do podstawowej statystyki przedmiotu. Cena rośnie wraz z rzadkością i stopniem. Ulepszenie kosztuje wyłącznie złoto.
+- U kowala lub zielarki wybierz **Sprzedaj wyposażenie** i potwierdź kwotę. Przedmioty startowe, założone i jednorazowe skarby są chronione. Sprzedaż usuwa premię i ulepszenia danego egzemplarza. Trofeum nadal jest odnotowane w dzienniku.
 
 ## Zapis postaci
 

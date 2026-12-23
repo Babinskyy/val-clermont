@@ -1,8 +1,11 @@
 import {
-  gates, stats, gear, xpNeed, nearby, dist, safe, area, quests, questProgress,
+  gates, npcs, stats, gear, xpNeed, nearby, dist, safe, area, quests, questProgress,
   shop, tier, walk, healthTalent, cooldowns,
 } from './world.js'
-import { bosses, specs, powers, powerText, rarities, specLevel, retrain, trophyId, slotStat } from './rpg.js'
+import { jobs, progress, objective, mapGoals, species } from './adventures.js'
+import { jobLabel, jobInfo, journalJobs, monsterBook, tradeInfo, classTree, resetHint, skillList } from './panels.js'
+import { itemStats, itemLabel, itemDescription, statNames, resetPrice, classPoints, trainedSkill } from './progression.js'
+import { bosses, specs, powers, rarities, specLevel, retrain, trophyId, slotStat } from './rpg.js'
 import { icon, person, guardian } from './art.js'
 import { render, drawMap, resolvePoint, effect, npcLook, explore } from './render.js'
 
@@ -47,6 +50,9 @@ let ws,
   draft,
   dialog,
   choice,
+  jobId,
+  tradeId,
+  tradeAction,
   filter = 0,
   deadline = 0,
   noticeTimer,
@@ -113,16 +119,19 @@ function connect(retry = 1400) {
       }
       const changed = !p || p.z !== ev.me.z || p.x !== ev.me.x || p.y !== ev.me.y
       const refreshGear = menu === 'i' && (p.items.length !== ev.me.items.length || p.equip.join() !== ev.me.equip.join())
-      const refreshQuest = (menu === 'j' || menu === 'npc') &&
-        (p.kills !== ev.me.kills || p.quest !== ev.me.quest || p.metFisher !== ev.me.metFisher)
-      if (p && ev.me.hp < p.hp && menu && menu !== 'c') close()
+      const refreshMenu = menu && menu !== 'c' && p && (
+        p.kills !== ev.me.kills || p.quest !== ev.me.quest || p.metFisher !== ev.me.metFisher ||
+        p.gold !== ev.me.gold || p.track !== ev.me.track || p.points !== ev.me.points ||
+        p.tree.join() !== ev.me.tree.join() || JSON.stringify(p.jobs) !== JSON.stringify(ev.me.jobs)
+      )
+      if (p && ev.me.hp < p.hp && menu && menu !== 'c' && ev.me.hp < stats(ev.me).hp) close()
       state = ev
       p = ev.me
       lastSeen = performance.now()
       if (changed) explore(p, token)
-      if (changed && menu === 'npc') close()
+      if (changed && ['npc', 'offers', 'contract', 'trade', 'confirmTrade'].includes(menu)) close()
       update()
-      if (menu && (refreshGear || refreshQuest || (deadline && performance.now() > deadline))) {
+      if (menu && (refreshGear || refreshMenu || (deadline && performance.now() > deadline))) {
         deadline = 0
         show()
       }
@@ -173,6 +182,7 @@ function update() {
     p.red,
     p.blue,
     p.points,
+    p.tree.join(),
     state.players.length,
     o?.type,
     o?.x,
@@ -201,12 +211,12 @@ function update() {
     $('#specialty').hidden = !spec
     if (spec) $('#specialty').textContent = spec.name
     const unlock = p.level >= specLevel && !spec
-    $('#talent').hidden = !p.points && !unlock
+    $('#talent').hidden = !p.points && !unlock && !classPoints(p)
     $('#talent').innerHTML = (unlock ? '✦ Wybierz specjalizację' : '✦ Nowy talent') + ' <kbd>T</kbd>'
     slots[0].querySelector('img').src = src(p.spec === 2 ? 'bow' : 'sword')
     slots[0].setAttribute('aria-label', p.spec === 2 ? 'Łuk • 6 pól' : 'Atak mieczem')
     for (let i = 5; i <= 7; i++) {
-      const skill = spec?.skills[i - 5]
+      const skill = trainedSkill(p, i - 5)
       slots[i].hidden = !skill
       if (!skill) continue
       slots[i].querySelector('img').src = src(skill.icon)
@@ -246,8 +256,16 @@ function update() {
     ctx.drawImage(person(p, 0, '', true), -4, -2)
     lastPortrait = portrait
   }
-  const mapKey = [...state.players, ...state.mobs].map((a) => [a.x, a.y, a.z].join()).join('/')
+  const objectives = [p.track, p.quest, p.hunt, p.metFisher, p.visited.length, p.chests.length, p.bosses.length, JSON.stringify(p.jobs)]
+  const mapKey = objectives.join('/') + ':' + [...state.players, ...state.mobs].map((a) => [a.x, a.y, a.z].join()).join('/')
   if (mapKey !== lastMap) {
+    const job = jobs[p.track]
+    $('#tracked').hidden = !job
+    if (job) {
+      const { count, state: status } = progress(p, job)
+      $('#tracked').textContent = '◇ ' + job.title + ' · ' + (status === 'ready'
+        ? 'Nagroda • ' + npcs[job.npc].name : count + '/' + job.total)
+    }
     drawMap($('#map'), state, false)
     if (menu === 'm') drawMap($('#atlas'), state, true)
     lastMap = mapKey
@@ -290,10 +308,6 @@ function questSummary(q, progress) {
     ? 'Wróć do Miry po ' + q.gold + ' złota i dwie mikstury zdrowia.'
     : q.hint
   return `<b>${q.title}</b><ul class="goals">${rows.join('')}</ul><p>${hint}</p>`
-}
-function skillList(spec) {
-  return spec.skills.map((skill, i) => '<article><b><kbd>' + (i + 5) + '</kbd> ' + skill.name +
-    '</b> · ' + skill.cost + ' many · ' + skill.seconds + ' s<br>' + skill.hint + '</article>').join('')
 }
 const filters = ['Wszystko', 'Założone', 'Lepsze statystyki', ...Object.keys(slotStat)]
 function filterGear(n) {
@@ -362,26 +376,35 @@ function show() {
       ' mana [4]</p>'
     if (s.powers.length) body += '<p>' + s.powers.map((key) => powers[key]).join('<br>') + '</p>'
     const worn = Object.fromEntries(p.equip.map((id) => [gear[id][1], id]))
-    const change = ([, slot, val]) => val - (gear[worn[slot]]?.[2] ?? 0)
+    const value = (id) => itemStats(p, id, gear[id])[slotStat[gear[id][1]]]
+    const change = (id) => value(id) - (worn[gear[id][1]] === undefined ? 0 : value(worn[gear[id][1]]))
     const sorted = p.items.filter((id) => {
       if (filter === 0) return true
       if (filter === 1) return p.equip.includes(id)
-      if (filter === 2) return change(gear[id]) > 0
+      if (filter === 2) return change(id) > 0
       return filters[filter] === gear[id][1]
-    }).sort((a, b) => gear[a][1].localeCompare(gear[b][1], 'pl') || gear[b][2] - gear[a][2])
+    }).sort((a, b) => gear[a][1].localeCompare(gear[b][1], 'pl') || value(b) - value(a))
     body += '<nav class="filters" aria-label="Filtry ekwipunku">' +
       filters.map((name, i) => '<button data-filter="' + i + '" aria-pressed="' + (i === filter) + '">' +
         name + '</button>').join('') + '</nav>'
     if (!sorted.length) body += '<p>Brak przedmiotów w tej kategorii.</p>'
     for (const id of sorted) {
       const item = gear[id]
-      const [name, slot, , pic, rarity, power] = item
+      const [, slot, , pic, rarity, power] = item
       const current = worn[slot]
-      const delta = change(item)
+      const delta = change(id)
+      const next = itemStats(p, id, item)
+      const prev = current === undefined ? {} : itemStats(p, current, gear[current])
+      const changes = Object.keys(next).filter((key) => key !== slotStat[slot] && next[key] !== (prev[key] ?? 0))
+        .map((key) => {
+          const diff = next[key] - (prev[key] ?? 0)
+          return '<br><span class="' + (diff < 0 ? 'loss' : 'gain') + '">' +
+            (diff > 0 ? '+' : '') + diff + ' ' + statNames[key] + '</span>'
+        }).join('')
       const lost = gear[current]?.[5]
       const removesPower = lost && lost !== power && !p.equip.some((other) => other !== current && gear[other][5] === lost)
-      const label = '<span class="item r' + rarity + '">' + name + '<small>' + rarities[rarity] + ' łup • ' +
-        powerText(item) + (power ? '<br>' + powers[power] : '') +
+      const label = '<span class="item r' + rarity + '">' + itemLabel(p, id, item) + '<small>' + rarities[rarity] + ' łup • ' +
+        itemDescription(p, id, item) + changes + (power ? '<br>' + powers[power] : '') +
         (removesPower ? '<br><span class="loss">Utracisz • ' + powers[lost] + '</span>' : '') + '</small></span>'
       row(
         label,
@@ -398,7 +421,7 @@ function show() {
     const spec = specs[p.spec]
     row(spec?.name ?? 'Wybierz specjalizację', () => open('spec'), spec?.icon ?? 'hero',
       p.level < specLevel ? 'Od poz. ' + specLevel : 'Zobacz')
-    if (spec) body += '<p>' + spec.intro + '</p>' + skillList(spec)
+    if (spec) row('Drzewko • ' + spec.name, () => open('tree'), 'star', classPoints(p) + ' pkt klasy')
     ;['Siła • +4 ataku', 'Hart • +' + healthTalent + ' PŻ, +1 obrony', 'Magia • +15 many, lepsze czary'].forEach((label, i) =>
       row(
         label,
@@ -411,10 +434,27 @@ function show() {
         '+' + p.skills[i],
       ),
     )
+    row('Resetuj talenty', () => open('reset'), 'coin', resetPrice + ' zł.')
+    if (spec) body += '<p>' + spec.intro + '</p>' + skillList(spec, p)
+  } else if (menu === 'tree') {
+    title = specs[p.spec].name + ' • ' + classPoints(p) + ' pkt klasy'
+    body = '<p>Od 5. poziomu dostajesz po 2 pkt klasy na poziom, do 18 pkt. Każda ranga aktywna obniża koszt o 1 many i czas odnowienia o 10% wartości bazowej. Odblokowuje też jedną rangę pasywną.</p>'
+    classTree(p, row, (node, ready, why) => ready ? send('train', node) : toast(why))
+    row('Wróć do talentów', () => open('t'))
+  } else if (menu === 'reset') {
+    title = 'Reset talentów'
+    const hint = resetHint(p)
+    body = '<p>Za ' + resetPrice + ' złota odzyskasz wszystkie wydane punkty podstawowe i klasowe. Specjalizacja pozostanie bez zmian.</p>'
+    row('Wróć do talentów', () => open('t'))
+    if (hint) body += '<p>' + hint + '</p>'
+    else row('Potwierdź reset', () => {
+      send('resetTalents')
+      open('t')
+    }, 'coin', resetPrice + ' zł.')
   } else if (menu === 'spec') {
     title = 'Specjalizacje'
     body = '<p>Od poziomu ' + specLevel + ' specjalizacja daje trzy umiejętności. Pierwszy wybór jest darmowy. Zmiana w osadzie kosztuje ' +
-      retrain + ' złota.</p>'
+      retrain + ' złota i zwraca punkty klasy do ponownego rozdania.</p>'
     specs.forEach((spec, i) => row('<span>' + spec.name + '<small>' + spec.intro + '</small></span>', () => {
       choice = i
       open('detail')
@@ -423,7 +463,7 @@ function show() {
   } else if (menu === 'detail') {
     const spec = specs[choice]
     title = spec.name
-    body = '<p>' + spec.intro + '</p>' + skillList(spec)
+    body = '<p>' + spec.intro + '</p>' + skillList(spec, p)
     if (p.spec === choice) body += '<b>Obecna specjalizacja</b>'
     else if (p.level < specLevel) body += '<b>Dostępna od poziomu ' + specLevel + '.</b>'
     else if (p.spec !== null && !safe(p.z, p.x, p.y)) body += '<b>Wróć do osady, żeby zmienić specjalizację.</b>'
@@ -444,11 +484,75 @@ function show() {
         '<b>' + boss.name + '</b><br>' + g.name + ' (' + g.x + ', ' + g.y + ')<br>' +
         ['Wejście', 'Strażnik', 'Skarb'].map((name, i) => (checks[i] ? '✓ ' : '○ ') + name).join(' · ') +
         '<p>' + boss.hint + '</p><span class="r3">' + gear[trophy][0] +
-        (p.items.includes(trophy) ? ' ✓' : ' ○') + '</span> <span class="r4"> ✦' +
-        (p.items.includes(trophy + 1) ? ' ✓' : ' ○') + '</span><small>' + gear[trophy][1] + ' • ' +
+        (p.trophies.includes(trophy) ? ' ✓' : ' ○') + '</span> <span class="r4"> ✦' +
+        (p.trophies.includes(trophy + 1) ? ' ✓' : ' ○') + '</span><small>' + gear[trophy][1] + ' • ' +
         powers[gear[trophy][5]] + '</small></article>'
     }
     footer = '↑ ↓ Przewijaj  ·  Esc Zamknij'
+  } else if (menu === 'species') {
+    title = 'Bestiariusz • zwykłe potwory'
+    body = monsterBook(p)
+    footer = '↑ ↓ Przewijaj  ·  Esc Zamknij'
+  } else if (menu === 'jobs' || menu === 'offers') {
+    const offers = menu === 'offers'
+    title = offers ? 'Zlecenia • ' + dialog.name : 'Zadania poboczne'
+    body = '<p>Przyjmuj i rozliczaj zlecenia u mieszkańców. Odkryte lokacje, skrzynie i strażnicy liczą się od początku gry.</p>'
+    if (!offers && p.track !== null) row('Śledź kampanię', () => send('track', null), 'book')
+    for (const job of journalJobs(p)) {
+      if (offers && job.npc !== dialog.id) continue
+      row(jobLabel(p, job), () => {
+        jobId = job.id
+        open(offers ? 'contract' : 'job')
+      }, p.track === job.id ? 'star' : 'book', job.gold + ' zł.')
+    }
+    row('Wróć', () => open(offers ? 'npc' : 'j'))
+  } else if (menu === 'contract' || menu === 'job') {
+    const job = jobs[jobId]
+    const { state: status } = progress(p, job)
+    const here = menu === 'contract'
+    title = job.title
+    body = jobInfo(p, job)
+    if (here && status === 'available') row('Przyjmij i śledź', () => {
+      send('accept', jobId)
+      open('offers')
+    }, 'book')
+    if (here && status === 'ready') row('Odbierz nagrodę', () => {
+      send('claim', jobId)
+      open('offers')
+    }, 'coin')
+    if (['active', 'ready'].includes(status)) {
+      row(p.track === jobId ? 'Śledź kampanię' : 'Śledź na mapie', () => {
+        send('track', p.track === jobId ? null : jobId)
+        close()
+      }, 'star')
+    }
+    row('Wróć do zleceń', () => open(here ? 'offers' : 'jobs'))
+  } else if (menu === 'trade') {
+    const selling = tradeAction === 'sell'
+    title = (selling ? 'Sprzedaż' : 'Ulepszanie') + ' • ' + p.gold + ' zł.'
+    body = selling ? '<p>Nie możesz sprzedać założonych przedmiotów, sprzętu startowego ani skarbów ze skrzyń.</p>' :
+      '<p>Kowal podnosi atak lub obronę o 1 za każdy stopień, do +10. Zachowujesz moce i wylosowaną premię.</p>'
+    for (const id of p.items) {
+      const offer = tradeInfo(p, id, tradeAction)
+      if (!offer) continue
+      row(offer.label, () => {
+        tradeId = id
+        open('confirmTrade')
+      }, gear[id][3], offer.price + ' zł.')
+    }
+    if (!rows.length) body += '<p>Brak dostępnych przedmiotów.</p>'
+    row('Wróć do rozmowy', () => open('npc'))
+  } else if (menu === 'confirmTrade') {
+    const offer = tradeInfo(p, tradeId, tradeAction)
+    if (!offer) return open('trade')
+    title = tradeAction === 'sell' ? 'Sprzedać przedmiot?' : 'Ulepszyć przedmiot?'
+    body = '<article>' + offer.label + '</article><p>' + offer.warning + '</p><b>Masz ' + p.gold + ' złota</b>'
+    row('Wróć', () => open('trade'))
+    if (tradeAction === 'upgrade' && p.gold < offer.price) body += '<p>Brakuje ' + (offer.price - p.gold) + ' złota.</p>'
+    else row(tradeAction === 'sell' ? 'Sprzedaj' : 'Ulepsz', () => {
+      send(tradeAction, tradeId)
+      open('trade')
+    }, 'coin', offer.price + ' zł.')
   } else if (menu === 'j') {
     title = 'Dziennik wypraw'
     body =
@@ -476,7 +580,15 @@ function show() {
         '<p>Na północnym zachodzie czeka <b>' + bosses[p.z - 1].name + '</b>. ' + bosses[p.z - 1].hint + '</p>'
     if (p.quest === -1) body += '<b>Porozmawiaj z Mirą w Dębowej Przystani [E], żeby rozpocząć pierwsze zadanie.</b>'
     else if (q) body += questSummary(q, questProgress(p))
-    else body += '<b>Wszystkie zadania wykonane!</b>'
+    else body += '<b>Kampania ukończona!</b>'
+    if (p.track !== null) {
+      const job = jobs[p.track]
+      const { state: status, count } = progress(p, job)
+      const goal = status === 'ready' ? 'Odbierz nagrodę • ' + npcs[job.npc].name : objective(job)
+      body += '<p class="target">◇ ' + job.title + ' • ' + count + '/' + job.total + '<br>' + goal + '</p>'
+    }
+    row('Zadania poboczne', () => open('jobs'), 'book', Object.values(p.jobs).filter((value) => value === -1).length + ' / ' + jobs.length)
+    row('Bestiariusz', () => open('species'), 'book', p.bestiary.filter(Boolean).length + ' / ' + species.length)
     row('Strażnicy i trofea', () => open('bestiary'), 'book', p.bosses.length + ' / 15')
     row('Wybierz talenty', () => open('t'), 'star', 'T')
   } else if (menu === 'npc') {
@@ -492,6 +604,18 @@ function show() {
         body += '<p>Przekaż Mirze, że szlamy dotarły aż do mostu. Pomóż nam oczyścić szlak!</p>'
       body += '<p>' + n.text + '</p>'
     }
+    const local = jobs.filter((job) => job.npc === n.id)
+    const ready = local.filter((job) => progress(p, job).state === 'ready').length
+    row('Zlecenia poboczne', () => open('offers'), 'book', ready ? ready + ' do odbioru' :
+      local.filter((job) => progress(p, job).state === 'done').length + ' / ' + local.length)
+    if (n.role === 'kowal' || n.role === 'zielarka') row('Sprzedaj wyposażenie', () => {
+      tradeAction = 'sell'
+      open('trade')
+    }, 'coin')
+    if (n.role === 'kowal') row('Ulepsz wyposażenie', () => {
+      tradeAction = 'upgrade'
+      open('trade')
+    }, 'blade')
     if (n.role === 'zielarka')
       for (let i = 0; i < 2; i++)
         row(i ? 'Mikstura many' : 'Mikstura zdrowia', () => send('buy', i), i ? 'blue' : 'red', '5 zł.')
@@ -521,7 +645,10 @@ function show() {
       ')</b> • Północ jest u góry.</p><span style="color:#ffdc51">● NPC</span> &nbsp; <span style="color:#e88bff">● ' +
       (p.z ? 'Wyjście' : 'Podziemia') +
       '</span> &nbsp; <span style="color:#56edff">● Gracze</span>'
-    footer = 'Ciemne obszary czekają na odkrycie. M lub Esc • Wróć'
+    const target = mapGoals(p, state.mobs).sort((a, b) => dist(a, p) - dist(b, p))[0]
+    const tracked = jobs[p.track]?.title ?? q?.title ?? (p.quest < 0 ? 'Porozmawiaj z Mirą' : 'Kampania ukończona')
+    body += '<p class="target">◇ ' + tracked + (target ? ' • ' + target.name + ' (' + target.x + ', ' + target.y + ')' : '') + '</p>'
+    footer = '! Dostępne  ·  ? Nagroda  ·  ◆ Rozmowa  ·  … W toku  ·  ✓ Ukończone  ·  M lub Esc Wróć'
   } else if (menu === 'p') {
     title = 'Gracze online'
     body =
@@ -593,7 +720,7 @@ function show() {
     row('Zostań tutaj', close)
   }
   overlay.hidden = false
-  modal.classList.toggle('wide', ['i', 'spec', 'detail', 'bestiary', 't'].includes(menu))
+  modal.classList.toggle('wide', ['i', 'spec', 'detail', 'bestiary', 't', 'tree', 'jobs', 'offers', 'species', 'trade', 'npc'].includes(menu))
   modal.innerHTML =
     '<button aria-label="Zamknij" class="close">×</button><h2>' +
     title +

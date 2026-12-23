@@ -1,4 +1,8 @@
-import { bosses, specs, hasPower, rarities, rollLoot, specLevel, retrain } from './public/rpg.js'
+import { species, jobs, progress, record } from './public/adventures.js'
+import {
+  emptyTree, canTrain, resetPrice, sellPrice, sellable, maxUpgrade, upgradePrice, rollBonus, itemDescription,
+} from './public/progression.js'
+import { bosses, specs, hasPower, rarities, rollLoot, specLevel, retrain, trophyId, dropId } from './public/rpg.js'
 import { warn, resolveAttack, tickZone, phase } from './bosses.js'
 import { castSkill, tickSkills, group, heal, statuses } from './skills.js'
 import { randomUUID } from 'node:crypto'
@@ -23,15 +27,25 @@ import {
 } from './public/world.js'
 
 const names = ['Arden', 'Elara', 'Rowan', 'Milo', 'Nora', 'Leon', 'Runa', 'Felix', 'Ivo', 'Vera']
-const enemies = ['Szlam', 'Wilk', 'Pająk', 'Szczur', 'Szkielet', 'Golem', 'Upiór']
-const toughness = [1, 1.1, 1.05, 0.95, 1.15, 1.3, 1.1]
 function monsterHealth(m, partySize) {
   const hp = 156 + 42 * (m.level - 1) + 22 * (m.rank - 1)
-  return Math.round(hp * (m.boss ? 4 : toughness[m.type]) * (1 + 0.6 * (partySize - 1)))
+  return Math.round(hp * (m.boss ? 4 : species[m.type].toughness) * (1 + 0.6 * (partySize - 1)))
 }
 
+function progression() {
+  return {
+    jobs: {}, track: null, bestiary: species.map(() => 0), trophies: [],
+    upgrades: {}, bonuses: {}, tree: emptyTree(),
+  }
+}
+function clampResources(p) {
+  const limits = stats(p)
+  p.hp = Math.min(p.hp, limits.hp)
+  p.mp = Math.min(p.mp, limits.mp)
+}
 export function createPlayer(index) {
   return {
+    ...progression(),
     name: names[index % names.length],
     hair: index % 4,
     color: index % 5,
@@ -125,6 +139,8 @@ export class Game {
   now = 0
   join(p, send) {
     p.spec ??= null
+    for (const [key, value] of Object.entries(progression())) p[key] ??= value
+    for (const id of p.items) if (id >= trophyId(1, false)) unique(p.trophies, id)
     let n = 0
     const taken = (name) =>
       [...this.players.values()].some((t) => t.p.name.toLowerCase() === name.toLowerCase())
@@ -171,7 +187,9 @@ export class Game {
       return
     }
     p.items.push(id)
-    this.note(t, rarities[gear[id][4]] + ' łup • ' + gear[id][0] + '! Zobacz ekwipunek [I].')
+    if (id >= trophyId(1, false)) unique(p.trophies, id)
+    if (id >= dropId(0, 0)) p.bonuses[id] = rollBonus(gear[id][4])
+    this.note(t, rarities[gear[id][4]] + ' łup • ' + gear[id][0] + ' • ' + itemDescription(p, id, gear[id]) + ' [I]')
     this.effect(p, 'loot', '+ ' + gear[id][0])
   }
   checkQuest(t, wasReady) {
@@ -184,6 +202,8 @@ export class Game {
     const xp = special ? 75 + 15 * m.rank : 15 + 3 * (m.rank - 1)
     const gold = special ? 50 : Math.ceil(Math.random() * 4) + m.rank
     p.kills++
+    if (!special && species[m.type]) p.bestiary[m.type]++
+    const completed = record(p, m)
     p.xp += xp
     p.gold += gold
     if (p.quest === 0) {
@@ -202,6 +222,14 @@ export class Game {
     if (p.kills % 6 === 0) p.blue++
     if (p.kills === 3) this.item(t, 8)
     if (p.kills === 14) this.item(t, 9)
+    this.advance(t)
+    const { onKill } = stats(p)
+    if (onKill) heal(this, t, onKill)
+    this.checkQuest(t, wasReady)
+    for (const title of completed) this.note(t, title + ' • Wróć po nagrodę.')
+  }
+  advance(t) {
+    const p = t.p
     while (p.xp >= xpNeed(p.level)) {
       p.xp -= xpNeed(p.level)
       p.level++
@@ -211,7 +239,6 @@ export class Game {
       this.effect(p, 'level', 'Poziom ' + p.level + '!')
       this.note(t, p.level === specLevel ? 'Wybierz specjalizację [T]!' : 'Awans! Wybierz talent [T].')
     }
-    this.checkQuest(t, wasReady)
   }
   // Scale at the start of combat, including a spell cast before the first
   // monster turn. Once wounded, a monster keeps its health pool for the fight.
@@ -247,6 +274,8 @@ export class Game {
         }
       }
       const s = stats(p)
+      if (s.frenzy && p.hp < s.hp / 2) amount *= 1 + s.frenzy / 100
+      if (s.ranged && dist(p, m) >= 3) amount *= 1 + s.ranged / 100
       if (t.rage > this.now) amount *= 1.5
       if (t.bless > this.now) amount *= 1.3
       if (hasPower(s, 'crit') && Math.random() < 0.1) amount *= 2
@@ -288,11 +317,11 @@ export class Game {
       this.effect(p, i ? 'bolt' : bow ? 'arrow' : 'slash', '', target)
       for (const m of i ? targets.filter((m) => dist(m, target) <= 2) : [target]) {
         const damage = Math.round(s.atk * (i ? 1.65 : 1)) + Math.floor(Math.random() * 4) + (i ? 7 * magic : 0)
-        this.hit(t, m, damage, !!i)
+        this.hit(t, m, i ? damage * (1 + (s.fire ?? 0) / 100) : damage, !!i)
       }
     } else if (i === 2) {
       p.mp -= cost
-      const amount = (55 + magic * 12 + 5 * p.level) * (hasPower(s, 'cure') ? 1.25 : 1)
+      const amount = (55 + magic * 12 + 5 * p.level) * (hasPower(s, 'cure') ? 1.25 : 1) * (1 + (s.healing ?? 0) / 100)
       for (const ally of group(this, p)) heal(this, ally, amount)
     } else {
       const k = i === 3 ? 'hp' : 'mp',
@@ -344,6 +373,32 @@ export class Game {
       if (v === 2) p.mp += 15
       this.effect(p, 'level', 'Talent +1')
     }
+    if (a === 'track') {
+      if (v === null || (Number.isInteger(v) && jobs[v] && p.jobs[v] >= 0)) p.track = v
+      return
+    }
+    if (a === 'train') {
+      if (!canTrain(p, v)) return
+      const old = stats(p)
+      p.tree[v]++
+      const current = stats(p)
+      p.hp += current.hp - old.hp
+      p.mp += current.mp - old.mp
+      this.effect(p, 'level', 'Talent klasy +1')
+      return
+    }
+    if (a === 'resetTalents') {
+      if (!safe(p.z, p.x, p.y)) return this.note(t, 'Wróć do osady, żeby odzyskać punkty.')
+      if (!p.skills.some(Boolean) && !p.tree.some(Boolean)) return
+      if (p.gold < resetPrice) return this.note(t, 'Brakuje złota.')
+      p.gold -= resetPrice
+      p.points += p.skills.reduce((sum, n) => sum + n, 0)
+      p.skills.fill(0)
+      p.tree = emptyTree()
+      clampResources(p)
+      this.note(t, 'Odzyskano punkty talentów i klasy.')
+      return
+    }
     if (a === 'spec') {
       if (p.level < specLevel || !Number.isInteger(v) || !specs[v] || v === p.spec) return
       if (p.spec !== null) {
@@ -355,11 +410,14 @@ export class Game {
         delete t.trap
       }
       p.spec = v
+      p.tree = emptyTree()
+      clampResources(p)
       this.note(t, specs[v].name + ' • Nowe umiejętności [5] [6] [7]')
     }
     if (a === 'equip' && p.items.includes(v)) {
       p.equip = p.equip.filter((id) => gear[id][1] !== gear[v][1])
       p.equip.push(v)
+      clampResources(p)
     }
     if (a === 'home' || a === 'join') {
       if (t.lastHit + 5000 > this.now) return this.note(t, 'Odczekaj 5 s od ostatniego trafienia.')
@@ -388,11 +446,55 @@ export class Game {
       }
       t.move = null
     }
-    if (!['use', 'buy', 'quest'].includes(a)) return
+    if (!['use', 'buy', 'quest', 'accept', 'claim', 'sell', 'upgrade'].includes(a)) return
     const o = nearby(p)
     if (!o) return
     const wasReady = questProgress(p)?.ready
     if (o.type === 'npc') {
+      const { id, role } = o.data
+      if (a === 'use') {
+        for (const title of record(p, null, id)) this.note(t, title + ' • Wróć po nagrodę.')
+      }
+      if (a === 'accept' || a === 'claim') {
+        if (!Number.isInteger(v) || jobs[v]?.npc !== id) return
+        const job = jobs[v]
+        const { state } = progress(p, job)
+        if (a === 'accept' && state === 'available') {
+          p.jobs[v] = 0
+          p.track = v
+          this.note(t, 'Śledzisz • ' + job.title + ' [J]')
+        }
+        if (a === 'claim' && state === 'ready') {
+          p.jobs[v] = -1
+          if (p.track === v) p.track = null
+          p.gold += job.gold
+          p.xp += job.gold
+          this.advance(t)
+          this.note(t, job.title + ' • +' + job.gold + ' złota i +' + job.gold + ' PD')
+        }
+        return
+      }
+      if (a === 'sell' || a === 'upgrade') {
+        if (!Number.isInteger(v) || !p.items.includes(v)) return
+        const level = p.upgrades[v] ?? 0
+        if (a === 'sell') {
+          if (!['kowal', 'zielarka'].includes(role) || !sellable(p, v)) return
+          const price = sellPrice(gear[v], level)
+          p.gold += price
+          p.items.splice(p.items.indexOf(v), 1)
+          delete p.upgrades[v]
+          delete p.bonuses[v]
+          this.note(t, 'Sprzedano • ' + gear[v][0] + ' • +' + price + ' złota')
+        } else {
+          if (role !== 'kowal' || level >= maxUpgrade) return
+          const price = upgradePrice(gear[v], level)
+          if (p.gold < price) return this.note(t, 'Brakuje złota.')
+          p.gold -= price
+          p.upgrades[v] = level + 1
+          this.note(t, gear[v][0] + ' • Ulepszono do +' + (level + 1))
+        }
+        return
+      }
       if (a === 'use' && o.data.id === 0 && p.quest === -1) {
         p.quest = 0
         this.note(t, 'Nowe zadanie • ' + quests[p.quest].title)
@@ -470,7 +572,8 @@ export class Game {
       p.y += dy
     } else if (dx && walk(p.z, p.x + dx, p.y)) p.x += dx
     else if (dy && walk(p.z, p.x, p.y + dy)) p.y += dy
-    const speed = hasPower(stats(p), 'haste') ? 1.15 : 1
+    const s = stats(p)
+    const speed = (hasPower(s, 'haste') ? 1.15 : 1) + (s.speed ?? 0) / 100
     // Keep fractional steps between ticks so small speed bonuses also affect running.
     const interval = (fast ? 125 : 180) * (dx && dy ? 1.4 : 1) * (t.slow > this.now ? 2 : 1)
     t.next = (speed > 1 && this.now - t.next < 50 ? t.next : this.now) + interval / speed
@@ -526,7 +629,7 @@ export class Game {
           max,
           type,
           boss: !!boss,
-          name: boss ? bosses[z - 1].name : enemies[type],
+          name: boss ? bosses[z - 1].name : species[type].name,
           next: 0,
           attack: 0,
         })
@@ -559,7 +662,7 @@ export class Game {
       if (!(t.regen > now)) {
         const s = stats(p),
           rest = safe(p.z, p.x, p.y)
-        p.mp = Math.min(s.mp, p.mp + (rest ? 6 : 2) + (hasPower(s, 'flow') ? 2 : 0))
+        p.mp = Math.min(s.mp, p.mp + (rest ? 6 : 2) + (s.regen ?? 0) + (hasPower(s, 'flow') ? 2 : 0))
         if (rest || t.lastHit + 4000 < now) p.hp = Math.min(s.hp, p.hp + (rest ? 20 : 4))
         t.regen = now + 1000
       }
