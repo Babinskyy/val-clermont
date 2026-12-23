@@ -1,11 +1,35 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { WebSocket } from 'ws'
 import { createPlayer } from '../game.js'
+import { attachGame } from '../multiplayer.js'
 import { start } from '../server.js'
+
+function wait(ws, check) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Brak wiadomości od serwera')), 2500)
+    function listen(raw) {
+      const msg = JSON.parse(raw)
+      if (check(msg)) {
+        clearTimeout(timer)
+        ws.off('message', listen)
+        resolve(msg)
+      }
+    }
+    ws.on('message', listen)
+  })
+}
+async function connect(addr, token, resume = false) {
+  const ws = new WebSocket('ws://' + addr + '/play', { origin: 'http://' + addr })
+  await once(ws, 'open')
+  ws.send(JSON.stringify({ action: 'hello', token, resume }))
+  const welcome = await wait(ws, (m) => m.type === 'welcome')
+  return { ws, token: welcome.token }
+}
 
 test('Serwer pomija stare zapisy, zapisuje nowe postacie i obsługuje wspólną grę', async (t) => {
   mkdirSync('.data', { recursive: true })
@@ -21,35 +45,14 @@ test('Serwer pomija stare zapisy, zapisuje nowe postacie i obsługuje wspólną 
   const addr = '127.0.0.1:' + server.address().port
   assert.equal((await fetch('http://' + addr + '/')).status, 200)
   assert.equal((await fetch('http://' + addr + '/server.js')).status, 404)
-  function wait(ws, check) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Brak wiadomości od serwera')), 2500)
-      function listen(raw) {
-        const msg = JSON.parse(raw)
-        if (check(msg)) {
-          clearTimeout(timer)
-          ws.off('message', listen)
-          resolve(msg)
-        }
-      }
-      ws.on('message', listen)
-    })
-  }
-  async function connect(token) {
-    const ws = new WebSocket('ws://' + addr + '/play')
-    await once(ws, 'open')
-    ws.send(JSON.stringify({ action: 'hello', token }))
-    const welcome = await wait(ws, (m) => m.type === 'welcome')
-    return { ws, token: welcome.token }
-  }
   const oldToken = randomUUID()
   const old = { ...createPlayer(0), level: 8, xp: 75, kills: 120, gold: 300, quest: 3, visited: [1, 2] }
   writeFileSync(dir + '/' + oldToken + '.json', JSON.stringify(old))
-  const a = await connect(oldToken)
+  const a = await connect(addr, oldToken)
   assert.notEqual(a.token, oldToken)
   const fresh = await wait(a.ws, (m) => m.type === 'state')
   assert.deepEqual(fresh.me, createPlayer(0))
-  const b = await connect(a.token)
+  const b = await connect(addr, a.token)
   assert.notEqual(a.token, b.token)
   a.ws.send(JSON.stringify({ action: 'edit', value: { name: 'Żbik', skin: 1, hair: 0, color: 3 } }))
   a.ws.send(JSON.stringify({ action: 'move', value: [0, 1] }))
@@ -61,8 +64,84 @@ test('Serwer pomija stare zapisy, zapisuje nowe postacie i obsługuje wspólną 
   assert.equal((await wait(b.ws, (m) => m.type === 'chat')).text, 'Cześć!')
   a.ws.close()
   await once(a.ws, 'close')
-  const back = await connect(a.token)
+  const back = await connect(addr, a.token)
   assert.equal(back.token, a.token)
   const { me } = await wait(back.ws, (m) => m.type === 'state')
   assert.deepEqual([me.name, me.y, me.color], ['Żbik', 1, 3])
+})
+
+async function serve(t, store) {
+  const server = http.createServer()
+  const multiplayer = attachGame(server, store)
+  t.after(async () => {
+    for (const ws of multiplayer.sockets.clients) ws.terminate()
+    await multiplayer.shutdown()
+    await new Promise((resolve) => server.close(resolve))
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  return { ...multiplayer, addr: '127.0.0.1:' + server.address().port }
+}
+
+test('Wznowienie czeka na zapis, a po restarcie postać wraca do nowego świata', async (t) => {
+  const data = new Map()
+  const writing = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const store = {
+    get: (key) => data.get(key),
+    async set(key, value) {
+      writing.resolve()
+      await finish.promise
+      data.set(key, value)
+    },
+  }
+  t.after(() => finish.resolve())
+  const first = await serve(t, store)
+  const { ws, token } = await connect(first.addr)
+  ws.send(JSON.stringify({ action: 'edit', value: { name: 'Jagoda' } }))
+  await wait(ws, (m) => m.me?.name === 'Jagoda')
+  ws.close()
+  await writing.promise
+  const returning = connect(first.addr, token, true)
+  const [reconnecting] = await once(first.sockets, 'connection')
+  await once(reconnecting, 'message')
+  finish.resolve()
+  const back = await returning
+  assert.equal(back.token, token)
+  assert.equal((await wait(back.ws, (m) => m.me)).me.name, 'Jagoda')
+  back.ws.send(JSON.stringify({ action: 'edit', value: { name: 'Kalina' } }))
+  await wait(back.ws, (m) => m.me?.name === 'Kalina')
+  await first.shutdown()
+  assert.equal(JSON.parse(data.get(token)).player.name, 'Kalina')
+  const second = await serve(t, store)
+  const next = await connect(second.addr, token, true)
+  assert.equal(next.token, token)
+  assert.equal((await wait(next.ws, (m) => m.me)).me.name, 'Kalina')
+})
+
+test('Zajęta postać i błąd odczytu nie zamieniają powracającego gracza w gościa', async (t) => {
+  const token = randomUUID()
+  let unavailable = true
+  const store = {
+    get() {
+      if (unavailable) throw new Error('offline')
+      return JSON.stringify({ version: 1, player: createPlayer(0) })
+    },
+    set() {},
+  }
+  const { addr, game } = await serve(t, store)
+  async function resume() {
+    const ws = new WebSocket('ws://' + addr + '/play')
+    await once(ws, 'open')
+    ws.send(JSON.stringify({ action: 'hello', token, resume: true }))
+    const [code] = await once(ws, 'close')
+    assert.equal(code, 1013)
+  }
+  await resume()
+  assert.equal(game.players.size, 0)
+  unavailable = false
+  const back = await connect(addr, token, true)
+  assert.equal(back.token, token)
+  await resume()
+  assert.equal(game.players.size, 1)
 })

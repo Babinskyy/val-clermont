@@ -1,10 +1,10 @@
 # Val Clermont
 
-Kooperacyjna gra RPG w przeglądarce z polskim interfejsem. Jedna instancja Node.js obsługuje wspólny świat, pliki gry i połączenia WebSocket pod ścieżką `/play`. Grafika pikselowa i dźwięki są generowane lokalnie.
+Kooperacyjna gra RPG w przeglądarce z polskim interfejsem. Jedna instancja Node.js obsługuje wspólny świat i połączenia WebSocket pod ścieżką `/play`. Pliki gry z `public/` udostępnia lokalny serwer lub sieć CDN Netlify. Grafika pikselowa i dźwięki są generowane lokalnie.
 
 ## Start
 
-Wymagany jest Node.js 22.18+ lub 24.2+ i pnpm.
+Do uruchomienia lokalnego użyj Node.js 24.2+ i pnpm 11.4.0. Wersję pnpm określa `package.json`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -37,12 +37,43 @@ W tej samej sieci wybierz **P** i skopiuj link LAN. Serwer wypisuje dostępne ad
 | H | Pomoc i włączanie dźwięku |
 | Strzałki, Enter, Esc | Nawigacja, potwierdzenie, zamknięcie |
 
-## Zapis i udostępnienie przez internet
+## Zapis postaci
 
-Przeglądarka przechowuje losowy identyfikator gościa i odkrytą mapę. Serwer zapisuje pozycję i rozwój postaci w `.data/players/` co 15 sekund i po rozłączeniu. Użyj tego samego adresu i profilu przeglądarki, aby kontynuować. Usunięcie danych witryny odbiera dostęp do poprzedniej postaci. Dodatkowa karta otwarta w trakcie gry używa odrębnego gościa na czas sesji tej karty. Nie publikuj plików zapisów. Stan potworów odtwarza się po starcie procesu.
+Przeglądarka przechowuje identyfikator gościa i odkrytą mapę. Używaj tego samego adresu i profilu przeglądarki. Wyczyszczenie danych witryny odbiera dostęp do postaci. Dodatkowa karta otwarta w trakcie gry używa odrębnego gościa na czas sesji tej karty.
 
-Do gry spoza sieci lokalnej właściciel projektu musi uruchomić jedną stale działającą instancję Node.js na hostingu z trwałym zapisem w `.data/players/`. Polecenia instalacji i startu są takie same jak lokalnie. Pod wspólną domeną z HTTPS należy przekazać ruch HTTP i aktualizację protokołu WebSocket dla `/play` do tego procesu z zachowaniem nagłówka `Host`. Klient sam użyje WSS. Adres strony jest jednocześnie zaproszeniem. Każdy mający dostęp do adresu może dołączyć, pisać na wspólnym czacie i teleportować się do innych graczy.
+Serwer zapisuje zmiany postaci co 15 sekund, po rozłączeniu i przy kontrolowanym zamykaniu. Lokalnie używa plików w `.data/players/`. Na Netlify używa [Netlify Blobs](https://docs.netlify.com/build/data-and-storage/netlify-blobs/) w magazynie `players` w regionie `eu-central-1`. Zapis pozostaje dostępny po kolejnych wdrożeniach tego samego projektu. Zmiana regionu magazynu nie przenosi danych. Lokalna postać nie przenosi się automatycznie pod nowy adres. Nie publikuj plików zapisów ani identyfikatorów graczy.
+
+## Wdrożenie na Netlify z GitHuba
+
+Potrzebujesz konta z dostępem do [Netlify Server](https://docs.netlify.com/build/server/) na planie kredytowym, np. Free. Usługa jest w fazie Early Access. Wystarczy jeden projekt Netlify. Komputer gospodarza może być wyłączony.
+
+1. Uruchom `pnpm install --frozen-lockfile` i `pnpm test`. Po przeglądzie zmian wyślij je na GitHub na gałąź `main`. Sprawdź, czy w repozytorium są też `netlify.toml`, `netlify/server/index.js`, `multiplayer.js`, `package.json` i `pnpm-lock.yaml`.
+2. W [panelu Netlify](https://app.netlify.com/) wybierz zespół, **Add new project → Import an existing project → GitHub** i wskaż repozytorium gry. Jeśli projekt jest już połączony z tą gałęzią, wysłanie zmian zwykle uruchamia wdrożenie automatycznie.
+3. Wybierz ustawienia poniżej. [Konfiguracja serwera](https://docs.netlify.com/build/server/configuration/) znajduje się w `netlify.toml`. Netlify instaluje zależności i automatycznie wykrywa `netlify/server/index.js`. Nie wpisuj `pnpm start` jako polecenia budowania. Samo przesłanie katalogu `public/` pominie serwer gry.
+
+   | Pole | Ustawienie |
+   | --- | --- |
+   | Branch to deploy | `main` |
+   | Base directory | Zostaw puste, czyli katalog główny repozytorium |
+   | Build command | Zostaw puste |
+   | Publish directory | `public` |
+   | Node.js | `24`, ustawione w pliku |
+   | Zmienne środowiskowe | Nie trzeba dodawać portu, kluczy ani tokenów Blobs |
+
+4. Wybierz **Deploy**. Po zakończeniu otwórz produkcyjny adres HTTPS projektu, np. `https://nazwa-gry.netlify.app/`. Pod **P → Kopiuj link** znajdziesz adres dla znajomych. Wszyscy powinni używać tego samego adresu produkcyjnego. Podglądy wdrożeń mają własne procesy gry.
+5. Otwórz grę na drugim urządzeniu, np. przez internet komórkowy. Pod **P** powinno być widać obu graczy. Sprawdź czat. Zmień imię klawiszem **C**, zatwierdź Enterem, odczekaj 15 sekund i zamknij kartę. Wróć pod ten sam adres w tej samej przeglądarce i sprawdź imię. W panelu **Blobs** powinien pojawić się magazyn `players`.
+
+**Dostęp jest publiczny.** Każdy, kto zna adres, może dołączyć, pisać na czacie i teleportować się do innych graczy. Gra nie wymaga hasła.
+
+### Działanie serwera i diagnostyka
+
+- Serwer działa we Frankfurcie (`fra`). Zostaw `[server.scale]` z `max = 1`, bo każda instancja tworzy osobny świat. Po restarcie odtwarzają się potwory, a gracze wracają do ostatnio zapisanych postaci.
+- Na Free [limit 30 minut](https://docs.netlify.com/build/server/limits/) dotyczy jednego połączenia WebSocket. Gra ponawia połączenie po 1,4 sekundy. Przy kolejnych niepowodzeniach czas między próbami rośnie do 15 sekund. Po 5 minutach bez ruchu i otwartych połączeń serwer zasypia. Netlify wymienia działającą instancję po 8 godzinach.
+- Jeśli widzisz ciągle „Przywracanie połączenia…”, sprawdź w narzędziach deweloperskich **Network → WS** połączenie z `wss://nazwa-gry.netlify.app/play` (oczekiwany status `101`). Sprawdź też log wdrożenia i logi **Server** w Netlify. Zwykłe wejście na `/play` bez WebSocket zwraca `426`.
+- Kontroluj [zużycie kredytów](https://docs.netlify.com/manage/billing/billing-for-credit-based-plans/how-credits-work/), w tym czas pracy instancji, transfer i wdrożenia. Po grze zamknij karty, żeby połączenia nie podtrzymywały serwera.
 
 ## Testy
 
-`pnpm test` uruchamia testy logiki, osiągalności lokacji i komunikacji między dwiema sesjami. Test sieciowy otwiera tymczasowy port na interfejsie lokalnym i używa osobnego katalogu zapisów.
+`pnpm test` sprawdza mechanikę, osiągalność lokacji, grę dwóch osób, opóźnione zapisy, ponowne połączenie i restart. Testy sieciowe wymagają możliwości otwarcia lokalnego portu.
+
+Żeby sprawdzić także integrację z Netlify, uruchom w katalogu projektu `npx netlify-cli@27.33.0 dev --offline --no-open` i otwórz adres podany przez CLI. Lokalny emulator Blobs używa osobnych danych w `.netlify/`. Instrukcje Netlify opisują [uruchamianie serwera](https://docs.netlify.com/build/server/get-started/) i [import repozytorium](https://docs.netlify.com/manage/projects/add-new-project/).

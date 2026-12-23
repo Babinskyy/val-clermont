@@ -1,0 +1,13 @@
+[build]
+  publish = "public"
+
+[build.environment]
+  NODE_VERSION = "24"
+
+[server]
+  path = "/play"
+  region = "fra"
+  size = "small"
+
+[server.scale]
+  max = 1

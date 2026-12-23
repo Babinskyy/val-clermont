@@ -77,18 +77,19 @@ function toast(text) {
   $('#toast').textContent = text
   noticeTimer = setTimeout(() => ($('#toast').textContent = ''), 2500)
 }
-function connect() {
+function connect(retry = 1400) {
   ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/play')
-  ws.onopen = () => ws.send(JSON.stringify({ action: 'hello', token }))
+  ws.onopen = () => ws.send(JSON.stringify({ action: 'hello', token, resume: Boolean(p) }))
   ws.onclose = () => {
     $('#connection').hidden = false
     $('#connection').textContent = 'Przywracanie połączenia…'
     release()
-    setTimeout(connect, 1400)
+    setTimeout(() => connect(Math.min(retry * 2, 15000)), retry)
   }
   ws.onmessage = ({ data }) => {
     const ev = JSON.parse(data)
     if (ev.type === 'welcome') {
+      retry = 1400
       const primary = !token || token === localStorage.getItem('guest')
       lan = ev.lan
       if (p && token !== ev.token) {
