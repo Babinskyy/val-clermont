@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no" />
+    <meta name="theme-color" content="#181515" />
+    <title>Val Clermont • Dębowa Przystań</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="shade"></div>
+    <canvas id="labels"></canvas>
+    <main id="hud" hidden>
+      <div id="status">
+        <button class="panel" id="card" data-key="c" title="Postać [C]">
+          <div id="portrait"><canvas width="28" height="28"></canvas><b id="level"></b></div>
+          <div id="bars">
+            <span id="name"></span><span id="edit">✎</span>
+            <div class="meter" id="hp"><img data-icon="heart" /><i></i><b></b></div>
+            <div class="meter" id="mp"><img data-icon="mana" /><i></i><b></b></div>
+            <div class="meter" id="xp"><i></i><b></b></div>
+          </div>
+        </button>
+        <div id="chips">
+          <span class="chip"><img data-icon="coin" /><span id="gold"></span></span>
+          <button class="chip" data-key="p" title="Gracze i zaproszenie [P]">
+            <i></i><span id="online"></span>
+          </button>
+        </div>
+      </div>
+      <div id="location">
+        <div class="ribbon"><span id="area"></span></div>
+        <div id="safety"></div>
+      </div>
+      <button id="compass" data-key="m" title="Mapa [M]">
+        <canvas id="map" width="180" height="180"></canvas><span>N</span><kbd>M</kbd>
+      </button>
+      <section id="chat">
+        <div id="messages" role="log"></div>
+        <button id="write" data-key="enter">
+          <svg
+            width="16"
+            height="15"
+            viewBox="0 0 16 15"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+          >
+            <path d="M2 2H14V11H7L3 14V11H2Z" />
+            <path d="M5 5H11M5 8H9" /></svg
+          >Czat <kbd>Enter</kbd>
+        </button>
+        <input id="chatinput" maxlength="140" placeholder="Napisz do graczy…" autocomplete="off" hidden />
+      </section>
+      <div id="hint"></div>
+      <div id="toast"></div>
+      <section id="bar" class="panel"></section>
+      <section id="menus"></section>
+      <button id="talent" data-key="t" class="chip" hidden>✦ Nowy talent <kbd>T</kbd></button>
+    </main>
+    <div id="overlay" hidden>
+      <section id="modal" class="panel" role="dialog" aria-modal="true"></section>
+    </div>
+    <div id="connection" class="panel">Łączenie ze światem…</div>
+    <script type="module" src="/client.js"></script>
+  </body>
+</html>
